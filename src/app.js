@@ -452,6 +452,8 @@ function review(g,i){show('play');cur={g,i};
      ['Next mistake',()=>{const n=g.mistakes.find(m=>m.i+1>i);if(n)review(g,n.i+1)}],
      ...(mis?[['Retry this',()=>{queue=g.mistakes.map(m=>({g,m}));practice(g.mistakes.indexOf(mis))}]]:[])],prev?[prev.u.slice(0,2),prev.u.slice(2,4)]:[],[],prev&&g.best&&g.best[i-1]!==prev.u?g.best[i-1]:null,prev&&g.tags?[prev.u.slice(2,4),g.tags[i-1]]:null);
   moveList(g,i); // after the board is drawn, so the professor's note is not overwritten
+  // the played move was fine, so the best-move arrow is only a faint suggestion
+  if(prev&&g.tags&&!['Inaccuracy','Mistake','Miss','Blunder'].includes(g.tags[i-1]))$('board').querySelector('.arrow')?.classList.add('faint');
 }
 function practice(i){show('play');cur=null;moveList();token++;touched=true;const {g,m}=queue[i];const flip=g.color==='b';let sel=null,done=false;
   const next=['Next puzzle ▶',()=>practice((i+1)%queue.length)];
