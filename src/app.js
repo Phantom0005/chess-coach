@@ -313,7 +313,23 @@ q:P('M15 33L10 13L18 21L22.5 9L27 21L35 13L30 33Z')+C(10,11,2.8)+C(22.5,6,2.8)+C
 k:P('M15 33C6 23 11 14 22.5 19C34 14 39 23 30 33Z')+R(20,3,5,16,2)+R(15,7,15,5,2)};
 const pieceSVG=p=>`<svg class="pc" viewBox="0 0 45 45" aria-hidden="true"><g fill="${p.color==='w'?'#fff':'#333'}" stroke="#111" stroke-width="1.6" stroke-linejoin="round">${PIECE[p.type]}${FOOT}</g></svg>`;
 let down=null,tapper=null,touched=false;
-document.addEventListener('pointerup',e=>{const to=document.elementFromPoint(e.clientX,e.clientY)?.closest('.sq')?.dataset.sq,from=down;down=null;if(from&&to&&to!==from&&tapper)tapper(to)});
+let ghost=null;
+// while dragging, the piece follows the mouse or finger
+function lift(sq,e){
+  drop();
+  const from=$('board').querySelector(`[data-sq=${sq}].sel`),piece=from?.querySelector('svg');if(!piece)return;
+  const size=from.getBoundingClientRect().width,el=document.createElement('div');
+  el.className='ghost';el.style.width=el.style.height=size+'px';el.append(piece.cloneNode(true));
+  document.body.append(el);ghost={el,piece};follow(e);
+}
+function follow(e){
+  if(!ghost)return;const {el,piece}=ghost;
+  el.style.left=e.clientX-el.offsetWidth/2+'px';el.style.top=e.clientY-el.offsetHeight/2+'px';piece.style.visibility='hidden';
+}
+function drop(){if(!ghost)return;ghost.el.remove();ghost.piece.style.visibility='';ghost=null}
+document.addEventListener('pointermove',follow);
+document.addEventListener('pointercancel',()=>{down=null;drop()});
+document.addEventListener('pointerup',e=>{drop();const to=document.elementFromPoint(e.clientX,e.clientY)?.closest('.sq')?.dataset.sq,from=down;down=null;if(from&&to&&to!==from&&tapper)tapper(to)});
 let shownBoard=null,boardFen=new Chess().fen(),boardFlip=false;
 function slide(c,flip){
   const now={};for(const row of c.board())for(const p of row)if(p)now[p.square]=p.color+p.type;
@@ -356,7 +372,7 @@ function drawBoard(fen,flip,{sel,targets=[],last=[],onTap}={}){
     if(p)d.innerHTML=pieceSVG(p);
     if(r===7)d.insertAdjacentHTML('beforeend',`<i class="f">${file}</i>`);
     if(f===0)d.insertAdjacentHTML('beforeend',`<i class="r">${rank}</i>`);
-    if(onTap){d.onpointerdown=e=>{e.preventDefault();d.releasePointerCapture?.(e.pointerId);down=sq;onTap(sq)};d.onclick=e=>{if(!e.detail)onTap(sq)}}
+    if(onTap){d.onpointerdown=e=>{e.preventDefault();d.releasePointerCapture?.(e.pointerId);down=sq;onTap(sq);lift(sq,e)};d.onclick=e=>{if(!e.detail)onTap(sq)}}
     el.appendChild(d);
   }
   slide(c,flip);
