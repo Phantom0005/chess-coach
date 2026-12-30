@@ -6,22 +6,57 @@ const DEPTH=12;
 const wanted=g=>{const k=$('kind').value;return k==='all'||(k==='600'?String(g.tc||'').split('+')[0]==='600':g.kind===k)};
 /* engine */
 let worker, chain=Promise.resolve();
+const SITE='https://phantom0005.github.io/chess-coach/';
+const ENGINE='engine/stockfish-19-single.wasm';
+const status=t=>{const e=$('eng');if(e)e.textContent=t};
+// full Stockfish (99 MB) comes from the website; phones and failed downloads use the small built-in one
+async function fullBytes(){
+  if(/iPhone|iPad|iPod|Android/i.test(navigator.userAgent))return null;
+  const url=(location.protocol.startsWith('http')?'':SITE)+ENGINE;
+  let cache; try{cache=await caches.open('engine-sf19')}catch{}
+  try{
+    let r=cache&&await cache.match(url);
+    if(!r){
+      status('Downloading the strong engine (99 MB, first time only)…');
+      r=await fetch(url,{signal:AbortSignal.timeout(180000)});
+      if(!r.ok)return null;
+      if(cache)try{await cache.put(url,r.clone())}catch{}
+    }
+    const b=await r.arrayBuffer();
+    return b.byteLength>5e7?b:null;
+  }catch{return null}
+}
+// A page opened from disk can't share blob URLs with its worker, so the worker gets the engine bytes itself.
+function spawn(code,bytes){
+  return new Promise((res,rej)=>{
+    const pre='let give;const got=new Promise(r=>give=r);addEventListener("message",e=>{if(e.data&&e.data.wasm){e.stopImmediatePropagation();give(e.data.wasm)}});self.fetch=async()=>new Response(await got,{headers:{"Content-Type":"application/wasm"}});\n';
+    const w=new Worker(URL.createObjectURL(new Blob([pre,code],{type:'text/javascript'}))+'#sf.wasm');
+    const fail=()=>{clearTimeout(t);w.terminate();rej(new Error('The chess engine did not start.'))};
+    const t=setTimeout(fail,60000);
+    w.onerror=fail;
+    w.onmessage=e=>{if(String(e.data)==='readyok'){clearTimeout(t);res(w)}};
+    w.postMessage({wasm:bytes},[bytes]);
+    w.postMessage('uci');
+    w.postMessage('setoption name MultiPV value 2');
+    w.postMessage('isready');
+  });
+}
+let starting;
 function engineStart(){
-  // A page opened from disk can't share blob URLs with its worker, so the worker gets the engine bytes itself.
-  const pre='const B=Uint8Array.from(atob("'+window.SF_WASM+'"),c=>c.charCodeAt(0));self.fetch=async()=>new Response(B,{headers:{"Content-Type":"application/wasm"}});\n';
-  const js=URL.createObjectURL(new Blob([pre,$('sf').textContent],{type:'text/javascript'}));
-  worker=new Worker(js+'#sf.wasm');
-  worker.postMessage('uci');
-  worker.postMessage('setoption name MultiPV value 2');
+  return starting||=(async()=>{
+    const big=await fullBytes();
+    if(big)try{status('Starting the strong engine…');worker=await spawn($('sfbig').textContent,big);status('Engine: full Stockfish 19');return}catch{}
+    worker=await spawn($('sf').textContent,Uint8Array.from(atob(window.SF_WASM),c=>c.charCodeAt(0)).buffer);
+    status('Engine: Stockfish 19 lite');
+  })().catch(e=>{starting=null;throw e});
 }
 function evalFen(fen,depth=DEPTH){
-  const run=()=>new Promise((res,rej)=>{
-    if(!worker)engineStart();
+  const run=()=>engineStart().then(()=>new Promise((res,rej)=>{
     const c=new Chess(fen);
     if(c.isCheckmate())return res({cp:-10000,mate:0,pv:[]});
     if(c.isDraw())return res({cp:0,pv:[]});
     let last={cp:0,pv:[]},last2;
-    const t=setTimeout(()=>rej(new Error('The chess engine did not respond.')),30000);
+    const t=setTimeout(()=>rej(new Error('The chess engine did not respond.')),60000);
     worker.onmessage=e=>{
       const s=String(e.data);
       const two=s.match(/ multipv 2 .*?score (cp|mate) (-?\d+)(?!.*bound)/);
@@ -32,7 +67,7 @@ function evalFen(fen,depth=DEPTH){
       if(s.startsWith('bestmove')){clearTimeout(t);res({...last,cp2:last2})}
     };
     worker.postMessage('position fen '+fen);worker.postMessage('go depth '+depth);
-  });
+  }));
   const p=chain.then(run);chain=p.catch(()=>{});return p;
 }
 const win=cp=>100/(1+Math.exp(-0.00368208*Math.max(-1500,Math.min(1500,cp))));
