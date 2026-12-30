@@ -441,6 +441,7 @@ function explore(fen,flip,title,lines,buttons,last=[],history=[],arrow,badge){
 }
 document.addEventListener('keydown',e=>{
   if(!cur||e.ctrlKey||e.altKey||e.metaKey||/INPUT|SELECT|TEXTAREA/.test(e.target.tagName))return;
+  if(lineNav&&lineNav.token===token){const d={ArrowLeft:-1,ArrowRight:1}[e.key];if(d){e.preventDefault();lineNav.step(d)}return}
   const n=cur.g.moves.length,to={ArrowLeft:cur.i-1,ArrowRight:cur.i+1,ArrowUp:0,ArrowDown:n}[e.key];
   if(to===undefined)return;
   e.preventDefault();touched=true;review(cur.g,Math.max(0,Math.min(n,to)));
@@ -461,17 +462,43 @@ function moveList(g,i){
   el.append(list,sum);
   const on=list.querySelector('.on');if(on)list.scrollTop=on.offsetTop-list.offsetTop-60;
 }
-function review(g,i){show('play');cur={g,i};
+let lineNav=null;
+// plays the engine's line from the position before a bad move, one move at a time
+async function bestLine(g,i){
+  const fen=g.moves[i-1].fen,flip=g.color==='b',side=g.moves[i-1].color,mine=++token;
+  info('Best line',['Working it out…'],[['Back to game',()=>review(g,i)]]);
+  let r; try{r=await evalFen(fen,DEPTH+2)}catch(e){return info('Best line',[e.message],[['Back to game',()=>review(g,i)]])}
+  if(mine!==token)return;
+  const c=new Chess(fen),steps=[{fen,last:[]}];
+  for(const u of r.pv.slice(0,8)){const m=play(c,u);if(!m)break;steps.push({fen:c.fen(),last:[m.from,m.to],san:m.san,u})}
+  const material=f=>new Chess(f).board().flat().reduce((n,p)=>p?n+(p.color===side?1:-1)*VAL[p.type]:n,0);
+  const gain=material(steps[steps.length-1].fen)-material(fen);
+  const who=side==='w'?'White':'Black',cp=r.cp/100;
+  const why=r.mate>0?`${who} has a forced checkmate.`:gain>0?`${who} comes out ${gain} point${gain>1?'s':''} of material ahead.`:cp>=.5?`${who} ends up better (+${cp.toFixed(1)}).`:cp>-.5?`This keeps the game about even.`:`${who} is still worse, but this limits the damage.`;
+  let k=0,playing=true;
+  const go=n=>{
+    k=Math.max(0,Math.min(steps.length-1,n));
+    const x=steps[k],moves=steps.slice(1).map((t,j)=>j+1===k?'['+t.san+']':t.san).join(' ');
+    explore(x.fen,flip,`Best line (${k} of ${steps.length-1})`,[moves,why],
+      [['◀ Back',()=>{playing=false;go(k-1)}],['Next ▶',()=>{playing=false;go(k+1)}],['↻ Replay',()=>bestLine(g,i)],['Back to game',()=>review(g,i)]],x.last,[],steps[k+1]?.u);
+    lineNav={step:d=>{playing=false;go(k+d)},token};
+    const at=token;
+    if(playing&&k<steps.length-1)setTimeout(()=>{if(playing&&at===token&&view==='play')go(k+1)},1200);
+  };
+  go(0);
+}
+function review(g,i){show('play');cur={g,i};lineNav=null;
   const fen=i<g.moves.length?g.moves[i].fen:g.end,prev=g.moves[i-1],mis=g.mistakes.find(m=>m.i===i-1);
   explore(fen,g.color==='b',`vs ${g.opp}, ${date(g.time)}`,[prev?`${Math.ceil(i/2)}${prev.color==='w'?'.':'...'} ${prev.san}${g.tags?' ('+g.tags[i-1]+')':''}`:'Start of the game',...(mis?mis.why:[])],
     [['◀ Back',()=>review(g,Math.max(0,i-1))],['Next ▶',()=>review(g,Math.min(g.moves.length,i+1))],
      ['Next mistake',()=>{const n=g.mistakes.find(m=>m.i+1>i);if(n)review(g,n.i+1)}],
+     ...(prev&&g.tags&&['Inaccuracy','Mistake','Miss','Blunder'].includes(g.tags[i-1])?[['Show best line',()=>bestLine(g,i)]]:[]),
      ...(mis?[['Retry this',()=>{queue=g.mistakes.map(m=>({g,m}));practice(g.mistakes.indexOf(mis))}]]:[])],prev?[prev.u.slice(0,2),prev.u.slice(2,4)]:[],[],prev&&g.best&&g.best[i-1]!==prev.u?g.best[i-1]:null,prev&&g.tags?[prev.u.slice(2,4),g.tags[i-1]]:null);
   moveList(g,i); // after the board is drawn, so the professor's note is not overwritten
   // the played move was fine, so the best-move arrow is only a faint suggestion
   if(prev&&g.tags&&!['Inaccuracy','Mistake','Miss','Blunder'].includes(g.tags[i-1]))$('board').querySelector('.arrow')?.classList.add('faint');
 }
-function practice(i){show('play');cur=null;moveList();token++;touched=true;const {g,m}=queue[i];const flip=g.color==='b';let sel=null,done=false;
+function practice(i){show('play');cur=null;lineNav=null;moveList();token++;touched=true;const {g,m}=queue[i];const flip=g.color==='b';let sel=null,done=false;
   const next=['Next puzzle ▶',()=>practice((i+1)%queue.length)];
   const prev=m.i>0?g.moves[m.i-1]:null;
   const title=`Move ${m.num}: find a better move (${g.color==='w'?'White':'Black'})`;
