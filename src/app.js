@@ -1,0 +1,489 @@
+import {Chess} from 'chess.js';
+const $=id=>document.getElementById(id);
+const store={get(k,d){try{return JSON.parse(localStorage.getItem(k))??d}catch{return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch{}}};
+let games=store.get('games',{}), user=store.get('user','AbberantKage05'), busy=false, stop=false;
+const DEPTH=12;
+const wanted=g=>{const k=$('kind').value;return k==='all'||(k==='600'?String(g.tc||'').split('+')[0]==='600':g.kind===k)};
+/* engine */
+let worker, chain=Promise.resolve();
+function engineStart(){
+  // A page opened from disk can't share blob URLs with its worker, so the worker gets the engine bytes itself.
+  const pre='const B=Uint8Array.from(atob("'+window.SF_WASM+'"),c=>c.charCodeAt(0));self.fetch=async()=>new Response(B,{headers:{"Content-Type":"application/wasm"}});\n';
+  const js=URL.createObjectURL(new Blob([pre,$('sf').textContent],{type:'text/javascript'}));
+  worker=new Worker(js+'#sf.wasm');
+  worker.postMessage('uci');
+  worker.postMessage('setoption name MultiPV value 2');
+}
+function evalFen(fen,depth=DEPTH){
+  const run=()=>new Promise((res,rej)=>{
+    if(!worker)engineStart();
+    const c=new Chess(fen);
+    if(c.isCheckmate())return res({cp:-10000,mate:0,pv:[]});
+    if(c.isDraw())return res({cp:0,pv:[]});
+    let last={cp:0,pv:[]},last2;
+    const t=setTimeout(()=>rej(new Error('The chess engine did not respond.')),30000);
+    worker.onmessage=e=>{
+      const s=String(e.data);
+      const two=s.match(/ multipv 2 .*?score (cp|mate) (-?\d+)(?!.*bound)/);
+      if(two){last2=two[1]==='cp'?+two[2]:+two[2]>0?10000:-10000;return}
+      const m=s.match(/score (cp|mate) (-?\d+)(?!.*bound).* pv (.+)/);
+      if(m){const n=+m[2];last={pv:m[3].split(' ')};
+        if(m[1]==='cp')last.cp=n;else{last.mate=n;last.cp=n>0?10000-n:-10000-n}}
+      if(s.startsWith('bestmove')){clearTimeout(t);res({...last,cp2:last2})}
+    };
+    worker.postMessage('position fen '+fen);worker.postMessage('go depth '+depth);
+  });
+  const p=chain.then(run);chain=p.catch(()=>{});return p;
+}
+const win=cp=>100/(1+Math.exp(-0.00368208*Math.max(-1500,Math.min(1500,cp))));
+const uci=m=>m.from+m.to+(m.promotion||'');
+function play(c,u){try{return c.move({from:u.slice(0,2),to:u.slice(2,4),promotion:u[4]})}catch{return null}}
+function line(fen,pv,n=5){const c=new Chess(fen),o=[];for(const u of pv.slice(0,n)){const m=play(c,u);if(!m)break;o.push(m.san)}return o}
+const NAME={p:'pawn',n:'knight',b:'bishop',r:'rook',q:'queen',k:'king'},VAL={p:1,n:3,b:3,r:5,q:9,k:0};
+/* common opening lines; moves that follow one are tagged Book */
+const BOOK=['e4 e5 Nf3 Nc6 Bb5 a6 Ba4 Nf6 O-O Be7','e4 e5 Nf3 Nc6 Bc4 Bc5 c3 Nf6 d3 d6','e4 e5 Nf3 Nc6 Bc4 Nf6 d3 Bc5','e4 e5 Nf3 Nc6 d4 exd4 Nxd4 Nf6','e4 e5 Nf3 Nf6 Nxe5 d6 Nf3 Nxe4','e4 e5 Nf3 d6 d4 exd4','e4 e5 Nc3 Nf6 f4 d5','e4 e5 Nc3 Nc6 Bc4 Nf6','e4 e5 Bc4 Nf6 d3 c6','e4 e5 f4 exf4 Nf3 g5','e4 e5 d4 exd4 Qxd4 Nc6',
+'e4 c5 Nf3 d6 d4 cxd4 Nxd4 Nf6 Nc3 a6','e4 c5 Nf3 Nc6 d4 cxd4 Nxd4 Nf6 Nc3 e5','e4 c5 Nf3 e6 d4 cxd4 Nxd4 a6','e4 c5 Nc3 Nc6 g3 g6','e4 c5 c3 d5 exd5 Qxd5 d4 Nf6','e4 e6 d4 d5 Nc3 Nf6 Bg5 Be7','e4 e6 d4 d5 e5 c5 c3 Nc6','e4 c6 d4 d5 Nc3 dxe4 Nxe4 Bf5','e4 c6 d4 d5 e5 Bf5','e4 d5 exd5 Qxd5 Nc3 Qa5','e4 d6 d4 Nf6 Nc3 g6','e4 g6 d4 Bg7','e4 b6 d4 Bb7',
+'d4 d5 c4 e6 Nc3 Nf6 Bg5 Be7','d4 d5 c4 c6 Nf3 Nf6 Nc3 dxc4','d4 d5 c4 dxc4 Nf3 Nf6 e3 e6','d4 d5 Bf4 Nf6 e3 c5 c3 Nc6','d4 d5 Nf3 Nf6 Bf4 e6 e3 c5','d4 Nf6 Bf4 g6 e3 Bg7','d4 Nf6 c4 g6 Nc3 Bg7 e4 d6','d4 Nf6 c4 e6 Nc3 Bb4','d4 Nf6 c4 e6 Nf3 b6','d4 f5 g3 Nf6 Bg2 e6','d4 e6 c4 f5','d4 b6 e4 Bb7',
+'c4 e5 Nc3 Nf6','c4 Nf6 Nc3 g6','Nf3 d5 g3 Nf6 Bg2 c6','Nf3 Nf6 c4 g6','e4 b6 d4 e6'].map(x=>x+' ');
+const TAGS={Brilliant:['!!','#27d3c3'],Book:['📖','#a98052'],Great:['!','#6fb4e8'],Best:['★','#7fc04f'],Excellent:['👍','#5c9e35'],Good:['✓','#9ab89a'],Inaccuracy:['?!','#f0c341'],Mistake:['?','#ef8f3a'],Miss:['✗','#ff7b72'],Blunder:['??','#ff4a4a']};
+// a sacrifice: the move leaves a knight or better for the opponent to win, giving up clearly more than it took
+function sacrifices(m){
+  const c=new Chess(m.before),mv=play(c,uci(m)),took=VAL[mv.captured]||0;
+  return c.moves({verbose:true}).some(r=>{
+    if(!r.captured||VAL[r.captured]<3)return false;
+    const d=new Chess(c.fen());d.move(r.san);
+    const back=d.moves({verbose:true}).some(x=>x.to===r.to);
+    return VAL[r.captured]-(back?VAL[r.piece]:0)-took>=2;
+  });
+}
+function classify(hist,ev){
+  let line='',prevLoss=0;
+  return hist.map((m,i)=>{
+    line+=m.san+' ';
+    const b=ev[i],a=ev[i+1],isBest=b.pv[0]===uci(m);
+    const loss=isBest?0:Math.max(0,win(b.cp)-(100-win(a.cp)));
+    const lostMate=!isBest&&b.mate>0&&!(a.mate<=0&&a.mate!==undefined);
+    let tag;
+    if(BOOK.some(x=>x.startsWith(line)))tag='Book';
+    else if(lostMate||(loss>=10&&prevLoss>=10&&win(b.cp)>=65&&100-win(a.cp)>=35))tag='Miss';
+    else if(loss>=30)tag='Blunder';
+    else if(loss>=20)tag='Mistake';
+    else if(loss>=10)tag='Inaccuracy';
+    else if(loss<2&&win(b.cp)<97&&100-win(a.cp)>=50&&sacrifices(m))tag='Brilliant';
+    else if(isBest&&b.cp2!==undefined&&!m.captured&&win(b.cp)-win(b.cp2)>=15)tag='Great';
+    else if(isBest)tag='Best';
+    else tag=loss<2?'Excellent':'Good';
+    prevLoss=loss;return tag;
+  });
+}
+/* explanations: only state what the position and engine line show */
+function explain(fen,playedU,before,after){
+  const out=[], c=new Chess(fen), mine=play(c,playedU), afterFen=c.fen();
+  const bc=new Chess(fen), best=before.pv[0]&&play(bc,before.pv[0]);
+  if(before.mate>0) out.push(`You had a forced checkmate in ${before.mate}, starting with ${best?.san}.`);
+  if(after.mate>0) out.push(`This lets your opponent force checkmate in ${after.mate}.`);
+  const reply=after.pv[0]&&play(c,after.pv[0]);
+  if(reply){
+    if(reply.captured){
+      const recap=c.moves({verbose:true}).some(m=>m.to===reply.to);
+      if(!recap) out.push(`Your ${NAME[reply.captured]} on ${reply.to} can be taken for free with ${reply.san}.`);
+      else if(VAL[reply.captured]>VAL[reply.piece]) out.push(`Your opponent can win material: ${reply.san} takes your ${NAME[reply.captured]} with a ${NAME[reply.piece]}.`);
+      else out.push(`Your opponent's strongest reply is ${reply.san}, capturing your ${NAME[reply.captured]}.`);
+    } else out.push(`Your opponent's strongest reply is ${reply.san}${reply.san.includes('+')?', which gives check':''}.`);
+  }
+  if(best){
+    let why=`Better was ${best.san}`;
+    if(best.san.includes('#'))why+=', which is checkmate';
+    else if(best.captured)why+=`, taking the ${NAME[best.captured]} on ${best.to}`;
+    else if(best.san.includes('+'))why+=', with check';
+    else if(best.san.startsWith('O-'))why+=', castling your king to safety';
+    out.push(why+'.');
+    out.push('Best line: '+line(fen,before.pv,6).join(' '));
+  }
+  if(mine&&after.pv.length) out.push('After your move: '+[mine.san,...line(afterFen,after.pv,5)].join(' '));
+  return out;
+}
+/* coach: plain-English note for one move, built only from the position and the engine lines */
+const OPEN_LINE={Brilliant:'Brilliant! A real sacrifice that works.',Book:'A well-known opening move.',Great:'Great find! This was clearly the strongest choice.',Best:'Spot on, that is the engine\'s top move.',Excellent:'Excellent, nearly the best there was.',Good:'A solid move.',Inaccuracy:'Slightly off. There was something better.',Mistake:'Careful, this one gives ground.',Miss:'There was a bigger chance here and it slipped by.',Blunder:'Ouch. This one costs a lot.'};
+function coachNote(m,tag,before,after){
+  const c=new Chess(m.before),mv=play(c,uci(m)),side=mv.color==='w'?'White':'Black',other=mv.color==='w'?'Black':'White';
+  const out=[OPEN_LINE[tag]],does=[];
+  if(mv.san.startsWith('O-'))does.push('castles, which tucks the king away and brings a rook into play');
+  else{
+    if(mv.captured)does.push(`captures the ${NAME[mv.captured]} on ${mv.to}`);
+    if('nb'.includes(mv.piece)&&'18'.includes(mv.from[1]))does.push(`develops the ${NAME[mv.piece]}`);
+    if(['d4','e4','d5','e5'].includes(mv.to)&&!mv.captured)does.push('claims space in the centre');
+    if(mv.promotion)does.push(`promotes to a ${NAME[mv.promotion]}`);
+    const hit=c.board().flat().filter(p=>p&&p.color!==mv.color&&VAL[p.type]>VAL[mv.piece]&&c.attackers(p.square,mv.color).includes(mv.to));
+    if(hit.length)does.push(`attacks the ${hit.map(p=>NAME[p.type]+' on '+p.square).join(' and the ')}${hit.length>1?' at the same time':''}`);
+  }
+  if(c.isCheckmate())return `${side} plays ${mv.san}. Checkmate! The king is attacked and has no way out. Game over.`;
+  if(c.inCheck())does.push('gives check');
+  out.push(does.length?`${side} ${does.join(', and ')}.`:`${side} moves the ${NAME[mv.piece]} from ${mv.from} to ${mv.to}.`);
+  const bad=['Inaccuracy','Mistake','Miss','Blunder'].includes(tag);
+  if(bad)out.push(...explain(m.before,uci(m),before,after).filter(x=>!x.startsWith('After your move')&&!x.startsWith('Best line')).map(x=>x.replace('Your opponent can',other+' can').replace('Your opponent\'s',other+'\'s').replace('Your opponent force',other+' force').replace('lets your opponent','lets '+other).replace('You had',side+' had').replace(/^Your /,side+'\'s ')));
+  if(bad&&before.pv.length)out.push('The better line goes: '+line(m.before,before.pv,5).join(' ')+'.');
+  const reply=line(c.fen(),after.pv,3);
+  if(reply.length&&!bad)out.push(`Expect ${other} to think about ${reply[0]}${reply[1]?', and then '+reply[1]:''}.`);
+  const w=(c.turn()==='w'?after.cp:-after.cp)/100,who=w>0?'White':'Black',x=Math.abs(w);
+  out.push(x>90?`${who} now has a forced checkmate.`:x<.5?'The position is about even.':x<1.5?`${who} is a little better.`:x<3.5?`${who} is clearly better.`:`${who} is winning.`);
+  return out.join(' ');
+}
+/* questions: answered from the position and the engine, matched by keywords */
+const HELP='Let\'s stick to this game. Try things like: "Go to move 18", "Show my last brilliant move", "What were my mistakes?", "Explain move 5", "How was my opening?", "What is the best move?", "Why?", "What is my opponent threatening?", "Who is winning?", "Is anything hanging?", "What is the plan?", or "What if I play Nf3?"';
+const evalText=(fen,r)=>{const w=(fen.split(' ')[1]==='w'?r.cp:-r.cp)/100,who=w>0?'White':'Black',x=Math.abs(w);return x>90?`${who} has a forced checkmate.`:x<.5?'The position is about even.':`${who} is ${x<1.5?'a little better':x<3.5?'clearly better':'winning'} (about ${x.toFixed(1)} pawns).`};
+function loose(c){return c.board().flat().filter(p=>p&&p.type!=='k'&&c.isAttacked(p.square,p.color==='w'?'b':'w')&&!c.isAttacked(p.square,p.color)).map(p=>`the ${p.color==='w'?'white':'black'} ${NAME[p.type]} on ${p.square}`)}
+async function answer(q,fen){
+  const t=q.toLowerCase(),c=new Chess(fen),side=c.turn()==='w'?'White':'Black',other=c.turn()==='w'?'Black':'White';
+  const tried=c.moves().find(san=>{const bare=san.replace(/[+#]/g,'').replace(/[.*?^$()|[\]\\]/g,'\\$&');return new RegExp('(^|[^a-z0-9])'+bare+'([^a-z0-9]|$)','i').test(q)&&(/what if|play|about|should|can i|is /.test(t)||q.trim().length<8)});
+  if(tried){
+    const m=c.move(tried),after=await evalFen(c.fen()),before=await evalFen(fen),loss=win(before.cp)-(100-win(after.cp)),reply=line(c.fen(),after.pv,4);
+    const verdict=before.pv[0]===uci(m)?'That is the best move!':loss<5?'That is a good move.':loss<15?'It is playable, but there is better.':'I would not play that.';
+    return `${m.san}: ${verdict}${reply.length?' The likely continuation is '+reply.join(' ')+'.':''} ${c.isCheckmate()?'It is checkmate.':evalText(c.fen(),after)}`;
+  }
+  if(c.isGameOver())return c.isCheckmate()?`This is checkmate. ${other} won.`:'This position is a draw.';
+  if(/threat|opponent|their plan|they want/.test(t)){
+    if(c.inCheck())return `${side} is in check right now, so that has to be dealt with first.`;
+    const p=fen.split(' ');p[1]=p[1]==='w'?'b':'w';p[3]='-';const nf=p.join(' ');
+    const r=await evalFen(nf),mv=r.pv[0]&&play(new Chess(nf),r.pv[0]);
+    return mv?`If ${side} did nothing, ${other} would like to play ${mv.san}${mv.captured?', taking the '+NAME[mv.captured]+' on '+mv.to:''}. It is ${side} to move.`:'I do not see a clear threat.';
+  }
+  if(/hang|free|undefended|loose|attack/.test(t)){const l=loose(c);return l.length?`Attacked and not defended: ${l.join(', ')}.`:'No piece is both attacked and undefended right now.'}
+  if(/who|winning|better\b|eval|score|advantage/.test(t)&&!/move/.test(t))return evalText(fen,await evalFen(fen));
+  if(/why|best|should|move|hint|plan|idea|do i|do now|good/.test(t)){
+    const r=await evalFen(fen),bc=new Chess(fen),m=play(bc,r.pv[0]),does=[];
+    if(m.san.startsWith('O-'))does.push('gets the king to safety');
+    if(m.captured)does.push(`wins or trades the ${NAME[m.captured]} on ${m.to}`);
+    if('nb'.includes(m.piece)&&'18'.includes(m.from[1]))does.push('develops a piece');
+    if(['d4','e4','d5','e5'].includes(m.to))does.push('fights for the centre');
+    if(bc.isCheckmate())does.push('is checkmate');else if(bc.inCheck())does.push('gives check');
+    const hit=bc.board().flat().filter(p=>p&&p.color!==m.color&&VAL[p.type]>VAL[m.piece]&&bc.attackers(p.square,m.color).includes(m.to));
+    if(hit.length)does.push('attacks the '+hit.map(p=>NAME[p.type]+' on '+p.square).join(' and the '));
+    addArrow(r.pv[0],boardFlip);
+    return `For ${side} I like ${m.san}${does.length?', because it '+does.join(', and '):''}. The line I expect is ${line(fen,r.pv,6).join(' ')}. ${evalText(fen,r)}`;
+  }
+  return HELP;
+}
+/* questions about the whole game being reviewed */
+function gameAnswer(q){
+  const g=cur?.g;if(!g?.tags)return null;
+  const t=q.toLowerCase(),name=k=>`${Math.floor(k/2)+1}${k%2?'...':'.'} ${g.moves[k].san}`;
+  const mine=g.moves.map((m,k)=>k).filter(k=>g.moves[k].color===g.color),withTag=(...x)=>mine.filter(k=>x.includes(g.tags[k]));
+  const num=t.match(/move (\d+)/);
+  if(num){const k=(+num[1]-1)*2+(g.color==='w'?0:1);return g.notes[k]?`Move ${num[1]}, ${name(k)} (${g.tags[k]}). ${g.notes[k]}`:`This game has no move ${num[1]} from you.`}
+  if(/opening/.test(t)){const out=g.tags.findIndex(x=>x!=='Book'),bad=withTag('Inaccuracy','Mistake','Miss','Blunder').filter(k=>k<24);
+    return `${out>0?`You followed known opening moves up to ${name(out-1)}.`:'This game left the common opening lines right away.'} ${bad.length?'Your opening slips: '+bad.map(k=>`${name(k)} (${g.tags[k]})`).join(', ')+'.':'No real slips in your first 12 moves.'}`}
+  if(/mistake|blunder|wrong|worst|lose|lost|why did i|improve|work on|review|summar|how did i|this game|the game/.test(t)){
+    const bad=withTag('Blunder','Mistake','Miss','Inaccuracy');
+    if(!bad.length)return `Clean game: I found no real mistakes from you. Result: ${g.result.toLowerCase()} against ${g.opp}.`;
+    const order=['Blunder','Miss','Mistake','Inaccuracy'],top=[...bad].sort((a,b)=>order.indexOf(g.tags[a])-order.indexOf(g.tags[b])).slice(0,3);
+    const tip=withTag('Blunder').length?'Before each move, check what your opponent can capture or check in reply.':withTag('Miss').length?'Look for checks, captures and threats every turn so you do not pass up chances.':'Take a moment to compare two candidate moves before choosing.';
+    return `You ${g.result==='Draw'?'drew':g.result.toLowerCase()} against ${g.opp}. The moments that mattered most: ${top.map(k=>`${name(k)} (${g.tags[k]})`).join(', ')}. ${tip} Ask "move ${Math.floor(top[0]/2)+1}" and I will explain it.`;
+  }
+  return null;
+}
+/* commands: the professor moves around your games for you */
+function command(q){
+  const t=q.toLowerCase().trim(),go=/\b(go|jump|take me|show|open|bring|skip|find)\b/.test(t);
+  const list=sorted(),g=cur?.g||list[0];
+  const jump=(game,i)=>{review(game,Math.max(0,Math.min(game.moves.length,i)));return $('say').textContent};
+  const at=(game,k,lead)=>{jump(game,k+1);return `${lead} ${game.notes?.[k]??''}`};
+  const num=t.match(/move (\d+)/);
+  const kind=/brilliant|sacrifice|\bsac\b/.test(t)?['Brilliant']:/great/.test(t)?['Great']:/blunder/.test(t)?['Blunder']:/mistake/.test(t)?['Mistake','Blunder','Miss']:/\bmiss/.test(t)?['Miss']:null;
+  if(kind&&(go||/last|latest|recent|when/.test(t))){
+    if(!list.length)return 'I have no analyzed games yet.';
+    const pool=/this game/.test(t)&&g?[g]:list;
+    for(const x of pool){const ks=x.moves.map((m,k)=>k).filter(k=>x.moves[k].color===x.color&&kind.includes(x.tags?.[k]));
+      if(ks.length){const k=ks[ks.length-1];return at(x,k,`Here it is: your game against ${x.opp} on ${date(x.time)}, move ${Math.floor(k/2)+1}, ${x.moves[k].san}.`)}}
+    return `I found no ${kind[0].toLowerCase()} move of yours in the ${pool.length} game${pool.length>1?'s':''} I checked. Pick "Last 25" at the top to search more.`;
+  }
+  if(!go&&!/^(next|previous|back|start|end|move \d+)/.test(t))return null;
+  const res=/\b(win|won)\b/.test(t)?'Won':/\b(loss|lost|lose)\b/.test(t)?'Lost':/draw/.test(t)?'Draw':null;
+  if(res){const x=list.find(x=>x.result===res);if(!x)return 'I found no game like that.';jump(x,num?(+num[1]-1)*2+(x.color==='w'?1:2):0);return `Here is your latest ${res==='Won'?'win':res==='Lost'?'loss':'draw'}, against ${x.opp} on ${date(x.time)}.`}
+  if(!g)return 'I have no analyzed games yet.';
+  if(/(last|latest|recent) game/.test(t)&&!num){jump(list[0],0);return `Here is your latest game, against ${list[0].opp} on ${date(list[0].time)}.`}
+  if(num){const theirs=/black/.test(t)?1:/white/.test(t)?0:g.color==='w'?0:1,k=(+num[1]-1)*2+theirs;
+    if(k>=g.moves.length||k<0)return `This game only goes to move ${Math.ceil(g.moves.length/2)}.`;return jump(g,k+1)}
+  if(/start|beginning/.test(t))return jump(g,0);
+  if(/\bend\b|final|last move/.test(t))return jump(g,g.moves.length);
+  if(/next/.test(t))return jump(g,(cur?.i??0)+1);
+  if(/back|previous/.test(t))return jump(g,(cur?.i??1)-1);
+  return null;
+}
+let asking=0;
+async function askProfessor(e){
+  e.preventDefault();const q=$('q').value.trim();if(!q)return;
+  const done=command(q);if(done){asking++;touched=true;$('say').textContent=done;$('q').value='';return}
+  const fen=boardFen,id=++asking;
+  touched=true;$('say').textContent='Let me think…';
+  // questions about the move just played use the saved note for it
+  const note=cur&&cur.i&&cur.g.notes&&fen===(cur.g.moves[cur.i]?.fen??cur.g.end)&&/last move|that move|was (that|it|this)|^why( was that| is that)?\??$/i.test(q)?cur.g.notes[cur.i-1]:null;
+  let a;try{a=note||gameAnswer(q)||await answer(q,fen)}catch(err){a=err.message}
+  if(id===asking&&fen===boardFen){$('say').textContent=a;$('q').value=''}
+}
+/* chess.com */
+async function getJSON(u){const r=await fetch(u);if(!r.ok)throw new Error(r.status===404?'Chess.com has no player with that username.':'Chess.com returned error '+r.status+'. Try again in a minute.');return r.json()}
+async function fetchGames(name,count){
+  const {archives}=await getJSON(`https://api.chess.com/pub/player/${encodeURIComponent(name.toLowerCase())}/games/archives`);
+  let out=[];
+  for(const u of [...archives].reverse()){
+    const d=await getJSON(u);
+    out.push(...d.games.filter(g=>g.rules==='chess'&&g.pgn&&wanted({kind:g.time_class,tc:g.time_control})).reverse());
+    if(out.length>=count)break;
+  }
+  return out.slice(0,count);
+}
+async function analyze(g,name,progress){
+  const c=new Chess();c.loadPgn(g.pgn);
+  const hist=c.history({verbose:true});
+  const white=g.white.username.toLowerCase()===name.toLowerCase();
+  const me=white?g.white:g.black, opp=white?g.black:g.white;
+  const rec={id:g.url,time:g.end_time,color:white?'w':'b',opp:opp.username,oppR:opp.rating,
+    result:me.result==='win'?'Won':['agreed','repetition','stalemate','insufficient','50move','timevsinsufficient'].includes(me.result)?'Draw':'Lost',
+    kind:g.time_class,tc:g.time_control,tags:[],moves:hist.map(m=>({san:m.san,u:uci(m),fen:m.before,color:m.color})),end:c.fen(),mistakes:[]};
+  const ev=[];
+  for(let i=0;i<=hist.length;i++){
+    if(stop)return null;
+    progress(i,hist.length);
+    ev.push(await evalFen(i<hist.length?hist[i].before:rec.end));
+  }
+  rec.v=2;rec.tags=classify(hist,ev);
+  rec.best=hist.map((m,i)=>ev[i].pv[0]);
+  rec.notes=hist.map((m,i)=>coachNote(m,rec.tags[i],ev[i],ev[i+1]));
+  hist.forEach((m,i)=>{
+    if(m.color!==rec.color)return;
+    const b=ev[i],a=ev[i+1];
+    if(!b.pv.length||b.pv[0]===uci(m)||rec.tags[i]==='Book')return;
+    const loss=win(b.cp)-(100-win(a.cp));
+    const missedMate=b.mate>0&&!(a.mate<=0&&a.mate!==undefined);
+    if(loss<10&&!missedMate&&rec.tags[i]!=='Miss')return;
+    const num=Math.floor(i/2)+1;
+    const left=m.before.split(' ')[0].replace(/[^nbrqNBRQ]/g,'').length;
+    rec.mistakes.push({i,num,fen:m.before,played:uci(m),san:m.san,best:b.pv[0],loss:Math.round(loss),
+      label:rec.tags[i],
+      phase:num<=12?'Opening':left<=6?'Endgame':'Middlegame',
+      why:explain(m.before,uci(m),b,a),bestWin:win(b.cp),solved:false});
+  });
+  return rec;
+}
+/* board */
+const P=d=>`<path d="${d}"/>`,C=(x,y,r)=>`<circle cx="${x}" cy="${y}" r="${r}"/>`,R=(x,y,w,h,q)=>`<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${q}"/>`;
+const FOOT=R(12,33,21,4,2)+R(9,37,27,5,2.5);
+const PIECE={
+p:P('M18 22C18 28 16 31 14 33H31C29 31 27 28 27 22Z')+R(15,19,15,4,2)+C(22.5,13,6.5),
+n:P('M15 33C15 25 23 24 22 20L14 24C10 25 8 20 11 17L19 9L20 4L25 8C35 11 36 24 30 33Z'),
+b:P('M18 26L16 33H29L27 26Z')+P('M22.5 7C32 14 31 22 27 25H18C14 22 13 14 22.5 7Z')+R(15,24,15,4,2)+C(22.5,5,2.5),
+r:P('M15 17L14 33H31L30 17Z')+P('M11 7H17V11H20V7H25V11H28V7H34V17H11Z'),
+q:P('M15 33L10 13L18 21L22.5 9L27 21L35 13L30 33Z')+C(10,11,2.8)+C(22.5,6,2.8)+C(35,11,2.8),
+k:P('M15 33C6 23 11 14 22.5 19C34 14 39 23 30 33Z')+R(20,3,5,16,2)+R(15,7,15,5,2)};
+const pieceSVG=p=>`<svg class="pc" viewBox="0 0 45 45" aria-hidden="true"><g fill="${p.color==='w'?'#fff':'#333'}" stroke="#111" stroke-width="1.6" stroke-linejoin="round">${PIECE[p.type]}${FOOT}</g></svg>`;
+let down=null,tapper=null,touched=false;
+document.addEventListener('pointerup',e=>{const to=document.elementFromPoint(e.clientX,e.clientY)?.closest('.sq')?.dataset.sq,from=down;down=null;if(from&&to&&to!==from&&tapper)tapper(to)});
+let shownBoard=null,boardFen=new Chess().fen(),boardFlip=false;
+function slide(c,flip){
+  const now={};for(const row of c.board())for(const p of row)if(p)now[p.square]=p.color+p.type;
+  const old=shownBoard;shownBoard={now,flip};
+  if(!old||old.flip!==flip||matchMedia('(prefers-reduced-motion: reduce)').matches)return;
+  const gone=Object.keys(old.now).filter(s=>old.now[s]!==now[s]),came=Object.keys(now).filter(s=>old.now[s]!==now[s]);
+  if(came.length>6)return; // a jump to a very different position: don't animate
+  const xy=s=>{const f=s.charCodeAt(0)-97,r=+s[1]-1;return flip?[7-f,r]:[f,7-r]};
+  const dist=(a,b)=>Math.hypot(xy(a)[0]-xy(b)[0],xy(a)[1]-xy(b)[1]);
+  for(const to of came){
+    let from=gone.filter(s=>old.now[s]===now[to]).sort((a,b)=>dist(a,to)-dist(b,to))[0];
+    if(!from)from=gone.find(s=>old.now[s][0]===now[to][0]&&(old.now[s][1]==='p'||now[to][1]==='p')&&dist(s,to)<1.5); // promotion
+    if(!from)continue;gone.splice(gone.indexOf(from),1);
+    const el=$('board').querySelector(`[data-sq=${to}] .pc`),[x1,y1]=xy(from),[x2,y2]=xy(to);
+    el.style.position='relative';el.style.zIndex=2;
+    el.animate([{transform:`translate(${(x1-x2)*100}%,${(y1-y2)*100}%)`},{transform:'none'}],{duration:220,easing:'ease-out'});
+  }
+}
+function addArrow(u,flip){
+  if(!u)return;
+  const xy=s=>{const f=s.charCodeAt(0)-97,r=+s[1]-1;return flip?[7-f+.5,r+.5]:[f+.5,7-r+.5]};
+  const [x1,y1]=xy(u.slice(0,2)),[x2,y2]=xy(u.slice(2,4)),a=Math.atan2(y2-y1,x2-x1),c=Math.cos(a),s=Math.sin(a);
+  const bx=x2-c*.45,by=y2-s*.45;
+  $('board').insertAdjacentHTML('beforeend',`<svg class="arrow" viewBox="0 0 8 8" aria-label="Best move: ${u.slice(0,2)} to ${u.slice(2,4)}"><g fill="#29c5ff" stroke="#29c5ff"><line x1="${x1}" y1="${y1}" x2="${bx}" y2="${by}" stroke-width=".18" stroke-linecap="round"/><polygon stroke="none" points="${x2},${y2} ${bx-s*.3},${by+c*.3} ${bx+s*.3},${by-c*.3}"/></g></svg>`);
+}
+function addBadge(badge){
+  if(!badge)return;const [sq,tag]=badge,[symbol,color]=TAGS[tag];
+  const b=document.createElement('b');b.className='badge onboard';b.style.background=color;b.textContent=symbol;b.title=tag+' move';b.setAttribute('aria-label',tag+' move');
+  $('board').querySelector(`[data-sq=${sq}]`).append(b);
+}
+function drawBoard(fen,flip,{sel,targets=[],last=[],onTap}={}){
+  const c=new Chess(fen),el=$('board');el.innerHTML='';tapper=onTap;
+  if(fen!==boardFen&&$('say'))$('say').textContent='Ask me anything about this position.';
+  boardFen=fen;boardFlip=flip;
+  for(let r=0;r<8;r++)for(let f=0;f<8;f++){
+    const rank=flip?r+1:8-r,file='abcdefgh'[flip?7-f:f],sq=file+rank,p=c.get(sq);
+    const d=document.createElement('button');
+    d.className='sq '+(('abcdefgh'.indexOf(file)+rank)%2?'dark':'light')+(sq===sel?' sel':'')+(last.includes(sq)?' last':'')+(targets.includes(sq)?' target':'');
+    d.dataset.sq=sq;d.setAttribute('aria-label',sq+(p?' '+(p.color==='w'?'white ':'black ')+NAME[p.type]:''));
+    if(p)d.innerHTML=pieceSVG(p);
+    if(r===7)d.insertAdjacentHTML('beforeend',`<i class="f">${file}</i>`);
+    if(f===0)d.insertAdjacentHTML('beforeend',`<i class="r">${rank}</i>`);
+    if(onTap){d.onpointerdown=e=>{e.preventDefault();d.releasePointerCapture?.(e.pointerId);down=sq;onTap(sq)};d.onclick=e=>{if(!e.detail)onTap(sq)}}
+    el.appendChild(d);
+  }
+  slide(c,flip);
+}
+/* UI */
+const save=()=>store.set('games',games);
+const date=t=>new Date(t*1000).toLocaleDateString(undefined,{month:'short',day:'numeric'});
+const sorted=()=>Object.values(games).filter(wanted).sort((a,b)=>b.time-a.time);
+let view='games',cur=null,queue=[];
+let tab='games',picked='';
+function show(v){
+  if(v==='play'){view='play';return}
+  view=tab=v;$('games').hidden=v!=='games';$('mistakes').hidden=v!=='mistakes';
+  document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.v===v));refresh()}
+function refresh(){listGames();listMistakes()}
+function row(title,sub,fn,tag){const b=document.createElement('button');b.className='row '+(tag||'')+(title+sub===picked?' picked':'');const a=document.createElement('b'),s=document.createElement('small');a.textContent=title;s.textContent=sub;b.append(a,s);b.onclick=()=>{touched=true;picked=title+sub;fn();refresh();if(innerWidth<760)$('play').scrollIntoView()};return b}
+function listGames(){const el=$('gamelist');el.innerHTML='';
+  for(const g of sorted())el.append(row(`${g.result} vs ${g.opp} (${g.oppR})`,`${date(g.time)} · ${g.kind} · ${g.color==='w'?'White':'Black'} · ${g.mistakes.length} to review`,()=>review(g,0),g.result.toLowerCase()));
+  if(!el.children.length)el.textContent='No games of this type yet. Press "Analyze my games".'}
+function allMistakes(){const ph=$('phase').value;return sorted().flatMap(g=>g.mistakes.map(m=>({g,m}))).filter(x=>ph==='All'||x.m.phase===ph)}
+function listMistakes(){const el=$('mistakelist');el.innerHTML='';const all=allMistakes();
+  all.forEach((x,i)=>el.append(row(`${x.m.solved?'✓ ':''}${x.m.label}: move ${x.m.num}, you played ${x.m.san}`,`${date(x.g.time)} vs ${x.g.opp} · ${x.m.phase}`,()=>{queue=all;practice(i)},x.m.solved?'won':'lost')));
+  if(!all.length)el.textContent='Nothing here yet.'}
+function info(title,lines,buttons){$('ptitle').textContent=title;const t=$('ptext');t.innerHTML='';for(const l of lines){const p=document.createElement('p');p.textContent=l;t.append(p)}
+  const b=$('pbtns');b.innerHTML='';for(const [n,f] of buttons){const e=document.createElement('button');e.textContent=n;e.onclick=f;b.append(e)}}
+let token=0;
+function explore(fen,flip,title,lines,buttons,last=[],history=[],arrow,badge){
+  const id=++token;let sel=null;
+  const paint=(extra={})=>{drawBoard(fen,flip,{last,onTap:tap,...extra});addArrow(arrow,flip);addBadge(badge)};
+  const extra=history.length?[['↶ Undo',history[history.length-1]]]:[];
+  function tap(sq){
+    const c=new Chess(fen),p=c.get(sq);
+    if(p&&p.color===c.turn()){touched=true;sel=sq;return paint({sel,targets:c.moves({square:sq,verbose:true}).map(x=>x.to)})}
+    if(!sel)return;const legal=c.moves({square:sel,verbose:true}).filter(x=>x.to===sq);if(!legal.length)return;
+    let mv=legal[0];if(mv.promotion){const w=(prompt('Promote to q, r, b or n','q')||'q').toLowerCase();mv=legal.find(x=>x.promotion===w)||mv}
+    const san=play(c,uci(mv)).san,next=c.fen();
+    const back=()=>explore(fen,flip,title,lines,buttons,last,history,arrow,badge);
+    explore(next,flip,'You tried '+san,['Checking with the engine…'],buttons,[mv.from,mv.to],[...history,back]);
+    const mine=token;
+    evalFen(fen).then(r=>{if(mine===token&&r.pv[0]&&r.pv[0]!==uci(mv))addArrow(r.pv[0],flip)}).catch(()=>{});
+    evalFen(next).then(r=>{if(mine!==token)return;
+      const white=(next.split(' ')[1]==='w'?r.cp:-r.cp)/100;
+      const score=c.isCheckmate()?'Checkmate!':c.isDraw()?'This is a draw.':Math.abs(white)>90?`${white>0?'White':'Black'} has a forced checkmate.`:Math.abs(white)<.5?'The position is about equal.':`${white>0?'White':'Black'} is better by about ${Math.abs(white).toFixed(1)} pawns.`;
+      const reply=line(next,r.pv,5);
+      $('ptext').innerHTML='';for(const t of [score,reply.length?'Best continuation: '+reply.join(' '):'']){const e=document.createElement('p');e.textContent=t;$('ptext').append(e)}
+    }).catch(e=>{if(mine===token)$('ptext').textContent=e.message});
+  }
+  paint();info(title,lines,[...extra,...buttons]);
+}
+document.addEventListener('keydown',e=>{
+  if(!cur||e.ctrlKey||e.altKey||e.metaKey||/INPUT|SELECT|TEXTAREA/.test(e.target.tagName))return;
+  const n=cur.g.moves.length,to={ArrowLeft:cur.i-1,ArrowRight:cur.i+1,ArrowUp:0,ArrowDown:n}[e.key];
+  if(to===undefined)return;
+  e.preventDefault();touched=true;review(cur.g,Math.max(0,Math.min(n,to)));
+});
+function moveList(g,i){
+  const el=$('moves');el.innerHTML='';if(!g)return;
+  $('say').textContent=!g.notes?'Press "Analyze my games" and I will walk you through this one.':i?g.notes[i-1]:'Hi, I\'m the Professor! Press the right arrow key and I\'ll explain each move as we go.';
+  if(!g.tags){el.textContent='Press "Analyze my games" to rate this game\'s moves.';return}
+  const sum=document.createElement('div');sum.className='sum';
+  const count=(t,c)=>g.tags.filter((x,k)=>x===t&&g.moves[k].color===c).length,opp=g.color==='w'?'b':'w';
+  sum.innerHTML='<span></span><b>You</b><b>Them</b>'+Object.entries(TAGS).map(([t,[s,col]])=>`<span style="color:${col}"><b class="badge" style="background:${col}">${s}</b> ${t}</span><span>${count(t,g.color)}</span><span>${count(t,opp)}</span>`).join('');
+  const list=document.createElement('div');list.className='movelist';
+  g.moves.forEach((m,k)=>{
+    if(k%2===0){const n=document.createElement('small');n.textContent=k/2+1+'.';list.append(n)}
+    const [s,col]=TAGS[g.tags[k]],b=document.createElement('button');b.textContent=m.san+' ';b.title=g.tags[k];
+    const mark=document.createElement('b');mark.className='badge';mark.style.background=col;mark.textContent=s;b.append(mark);
+    if(k===i-1)b.className='on';b.onclick=()=>{touched=true;review(g,k+1);if(innerWidth<760)$('board').scrollIntoView()};list.append(b)});
+  el.append(list,sum);
+  const on=list.querySelector('.on');if(on)list.scrollTop=on.offsetTop-list.offsetTop-60;
+}
+function review(g,i){show('play');cur={g,i};
+  const fen=i<g.moves.length?g.moves[i].fen:g.end,prev=g.moves[i-1],mis=g.mistakes.find(m=>m.i===i-1);
+  explore(fen,g.color==='b',`vs ${g.opp}, ${date(g.time)}`,[prev?`${Math.ceil(i/2)}${prev.color==='w'?'.':'...'} ${prev.san}${g.tags?' ('+g.tags[i-1]+')':''}`:'Start of the game',...(mis?mis.why:[])],
+    [['◀ Back',()=>review(g,Math.max(0,i-1))],['Next ▶',()=>review(g,Math.min(g.moves.length,i+1))],
+     ['Next mistake',()=>{const n=g.mistakes.find(m=>m.i+1>i);if(n)review(g,n.i+1)}],
+     ...(mis?[['Retry this',()=>{queue=g.mistakes.map(m=>({g,m}));practice(g.mistakes.indexOf(mis))}]]:[])],prev?[prev.u.slice(0,2),prev.u.slice(2,4)]:[],[],prev&&g.best&&g.best[i-1]!==prev.u?g.best[i-1]:null,prev&&g.tags?[prev.u.slice(2,4),g.tags[i-1]]:null);
+  moveList(g,i); // after the board is drawn, so the professor's note is not overwritten
+}
+function practice(i){show('play');cur=null;moveList();token++;touched=true;const {g,m}=queue[i];const flip=g.color==='b';let sel=null,done=false;
+  const next=['Next puzzle ▶',()=>practice((i+1)%queue.length)];
+  const prev=m.i>0?g.moves[m.i-1]:null;
+  const title=`Move ${m.num}: find a better move (${g.color==='w'?'White':'Black'})`;
+  const base=[`${date(g.time)} vs ${g.opp}. In the game you played ${m.san} (${m.label.toLowerCase()}).`];
+  const buttons=()=>[['Hint',()=>info(title,[...base,'Hint: move the piece on '+m.best.slice(0,2)+'.'],buttons())],['Show answer',()=>reveal('Answer')],['Try again',()=>practice(i)],next];
+  const paint=(fen,extra={})=>drawBoard(fen,flip,{last:prev?[prev.u.slice(0,2),prev.u.slice(2,4)]:[],onTap:tap,...extra});
+  function reveal(head){done=true;const c=new Chess(m.fen);play(c,m.best);drawBoard(c.fen(),flip,{last:[m.best.slice(0,2),m.best.slice(2,4)]});
+    info(head,m.why,[['Try again',()=>practice(i)],next])}
+  async function tap(sq){if(done)return;const c=new Chess(m.fen),p=c.get(sq);
+    if(p&&p.color===c.turn()){sel=sq;return paint(m.fen,{sel,targets:c.moves({square:sq,verbose:true}).map(x=>x.to)})}
+    if(!sel)return;const legal=c.moves({square:sel,verbose:true}).filter(x=>x.to===sq);if(!legal.length)return;
+    let mv=legal[0];if(mv.promotion){const w=(prompt('Promote to q, r, b or n','q')||'q').toLowerCase();mv=legal.find(x=>x.promotion===w)||mv}
+    done=true;const u=uci(mv),san=play(c,u).san;paint(c.fen(),{last:[mv.from,mv.to]});info('Checking '+san+'…',[],[]);
+    const here=()=>view==='play'&&$('ptitle').textContent==='Checking '+san+'…';
+    let good=u===m.best||c.isCheckmate(),a;
+    try{if(!good){a=await evalFen(c.fen(),DEPTH+2);good=m.bestWin-(100-win(a.cp))<5}}catch(e){return info('Error',[e.message],[next])}
+    if(!here())return;
+    if(good){m.solved=true;save();listMistakes();info(u===m.best?`✓ ${san} is the best move!`:`✓ ${san} works too!`,m.why.filter(x=>x.startsWith('Best line')||x.startsWith('Better was')),[['Try again',()=>practice(i)],next])}
+    else{paint(m.fen);addArrow(m.best,flip);const r=a.pv.length?line(c.fen(),a.pv,4).join(' '):'';info(`✗ ${san} isn't strong enough`,[r?'Your opponent can answer: '+r:'This throws away the advantage.'],buttons())}}
+  paint(m.fen);info(title,base,buttons())}
+// replace the misspelled name saved by earlier versions, and drop that account's games
+if(user.toLowerCase()==='aberrantkage05'){user='AbberantKage05';games={};store.set('user',user);store.set('games',games)}
+$('user').value=user;
+$('kind').value=store.get('kind','600');
+$('kind').onchange=()=>{store.set('kind',$('kind').value);picked='';refresh();welcome();showRating();auto()};
+$('go').onclick=async()=>{
+  if(busy){stop=true;again=false;return}
+  busy=true;stop=false;$('go').textContent='Stop';
+  try{
+    const name=$('user').value.trim();if(!name)throw new Error('Type your chess.com username.');
+    if(name.toLowerCase()!==user.toLowerCase()){games={};save()}
+    user=name;store.set('user',name);
+    $('status').textContent='Getting your games from chess.com…';
+    const list=await fetchGames(name,+$('count').value);
+    if(!list.length)throw new Error('No games of that type found.');
+    let n=0;
+    for(const g of list){n++;if(games[g.url]?.v===2){games[g.url].tc=g.time_control;save();continue}
+      const r=await analyze(g,name,(i,t)=>$('status').textContent=`Analyzing game ${n} of ${list.length} (move ${Math.ceil(i/2)} of ${Math.ceil(t/2)})…`);
+      if(!r)break;for(const x of r.mistakes)x.solved=!!games[g.url]?.mistakes.find(o=>o.i===x.i)?.solved;games[g.url]=r;save();refresh();if(!touched&&sorted()[0])review(sorted()[0],0)}
+    $('status').textContent=stop?'Stopped. Finished games are saved.':'Done. Open "Practice" to retry your mistakes.';
+  }catch(e){$('status').textContent=e instanceof TypeError&&/fetch/i.test(e.message)?'Could not reach chess.com. Check your internet connection.':e.message}
+  busy=false;$('go').textContent='Analyze my games';refresh();if(!touched&&sorted()[0])review(sorted()[0],0);
+  if(again){again=false;$('go').onclick()}
+};
+document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>show(b.dataset.v));
+$('phase').onchange=listMistakes;
+let ratingId=0,ratingTimer;
+async function showRating(){
+  const id=++ratingId,name=$('user').value.trim(),el=$('rating'),k=$('kind').value;
+  if(!name){el.textContent='';return}
+  try{
+    const base='https://api.chess.com/pub/player/'+encodeURIComponent(name.toLowerCase());
+    const [who,stats]=await Promise.all([getJSON(base),getJSON(base+'/stats')]);
+    if(id!==ratingId)return;
+    const shown=who.url?.split('/').pop()||name;
+    const r=stats.chess_rapid?.last?.rating;remember(shown,r?'Rapid '+r:'');
+    const types=k==='all'?['rapid','blitz','bullet','daily']:[k==='600'?'rapid':k];
+    el.textContent='';const head=document.createElement('b');head.textContent=shown;el.append(head);
+    for(const t of types){const s=stats['chess_'+t],line=document.createElement('div');
+      line.textContent=t[0].toUpperCase()+t.slice(1)+': '+(s?.best?`highest ${s.best.rating}`:'no highest rating yet')+(s?.last?` · now ${s.last.rating}`:'');el.append(line)}
+  }catch(e){if(id===ratingId)el.textContent=e instanceof TypeError?'Could not reach chess.com.':'No player found with that username.'}
+}
+$('user').onblur=()=>$('suggest').hidden=true;$('user').onfocus=()=>suggest();
+$('user').oninput=()=>{suggest();clearTimeout(ratingTimer);ratingTimer=setTimeout(showRating,600)};
+let again=false;
+function known(){
+  const m=new Map(),add=(n,note)=>m.set(n.toLowerCase(),{name:n,note});
+  for(const g of Object.values(games).sort((a,b)=>a.time-b.time))add(g.opp,g.kind+' '+g.oppR+' when you played');
+  for(const x of store.get('seen',[{name:'AbberantKage05',note:''}]))add(x.name,x.note);
+  return [...m.values()];
+}
+function remember(name,note){store.set('seen',[...store.get('seen',[]).filter(x=>x.name.toLowerCase()!==name.toLowerCase()),{name,note}])}
+function suggest(){
+  const q=$('user').value.trim().toLowerCase(),box=$('suggest');box.innerHTML='';
+  const hits=q?known().filter(x=>x.name.toLowerCase().includes(q)&&x.name.toLowerCase()!==q).slice(0,6):[];
+  for(const x of hits){const b=document.createElement('button'),n=document.createElement('b'),s=document.createElement('small');n.textContent=x.name;s.textContent=x.note;b.append(n,s);
+    b.onpointerdown=e=>e.preventDefault();
+    b.onclick=()=>{$('user').value=x.name;box.hidden=true;showRating();auto()};box.append(b)}
+  box.hidden=!hits.length;
+}
+function auto(){if(!$('user').value.trim())return;touched=false;if(busy){stop=true;again=true}else $('go').onclick()}
+$('user').onchange=()=>{clearTimeout(ratingTimer);showRating();auto()};$('count').onchange=auto;
+function welcome(){view=tab;cur=null;moveList();explore(new Chess().fen(),false,'Try any move',['Tap or drag a piece. Your games load in the list by themselves.'],[])}
+$('ask').onsubmit=askProfessor;
+show('games');welcome();showRating();auto();
