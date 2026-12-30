@@ -68,7 +68,7 @@ function evalFen(fen,depth=DEPTH){
     };
     worker.postMessage('position fen '+fen);worker.postMessage('go depth '+depth);
   }));
-  const p=chain.then(run);chain=p.catch(()=>{});return p;
+  const p=chain.then(run).then(r=>{if(typeof barCache!=='undefined')barCache.set(fen,r);return r});chain=p.catch(()=>{});return p;
 }
 const win=cp=>100/(1+Math.exp(-0.00368208*Math.max(-1500,Math.min(1500,cp))));
 const uci=m=>m.from+m.to+(m.promotion||'');
@@ -360,6 +360,23 @@ function drawBoard(fen,flip,{sel,targets=[],last=[],onTap}={}){
     el.appendChild(d);
   }
   slide(c,flip);
+  evalBar(fen,flip);
+}
+let barFen;
+const barCache=new Map();
+function evalBar(fen,flip){
+  const el=$('evalbar');barFen=fen;el.classList.toggle('flip',flip);
+  const show=r=>{
+    const s=new Chess(fen).turn()==='w'?1:-1,cp=r.cp*s,mate=r.mate!==undefined;
+    const text=mate?(r.mate?'M'+Math.abs(r.mate):(s>0?'0-1':'1-0')):(cp>0?'+':cp<0?'−':'')+(Math.abs(cp)/100).toFixed(1);
+    el.firstElementChild.style.height=win(cp)+'%';
+    const t=el.lastElementChild;t.textContent=text;t.classList.toggle('low',cp<0);
+    el.title='Evaluation '+text+' (plus is good for White)';
+  };
+  if(barCache.has(fen))return show(barCache.get(fen));
+  el.lastElementChild.textContent='…';
+  // wait a moment so quick arrow-key scrolling doesn't queue a search for every position
+  setTimeout(()=>{if(barFen!==fen)return;evalFen(fen).then(r=>{if(barFen===fen)show(r)}).catch(()=>{})},150);
 }
 /* UI */
 const save=()=>store.set('games',games);
