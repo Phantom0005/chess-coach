@@ -457,6 +457,7 @@ function listGames(){const el=$('gamelist');el.innerHTML='';
   if(!el.children.length)el.textContent='No games of this type yet. Press "Analyze my games".'}
 function allMistakes(){const ph=$('phase').value;return sorted().flatMap(g=>g.mistakes.map(m=>({g,m}))).filter(x=>ph==='All'||x.m.phase===ph)}
 function listMistakes(){const el=$('mistakelist');el.innerHTML='';const all=allMistakes();
+  dueLabel();
   $('score').textContent=all.length?`Solved ${all.filter(x=>x.m.solved).length} of ${all.length} · streak ${store.get('streak',0)} (best ${store.get('best',0)})`:'';
   all.forEach((x,i)=>el.append(row(`${x.m.solved?'✓ ':''}${x.m.label}: move ${x.m.num}, you played ${x.m.san}`,`${date(x.g.time)} vs ${x.g.opp} · ${x.m.phase}`,()=>{queue=all;practice(i)},x.m.solved?'won':'lost')));
   if(!all.length)el.textContent='Nothing here yet.'}
@@ -578,7 +579,7 @@ function practice(i){show('play');cur=null;lineNav=null;moveList();token++;touch
   const base=[`${date(g.time)} vs ${g.opp}. In the game you played ${m.san} (${m.label.toLowerCase()}).`];
   const buttons=()=>[['Hint',()=>info(title,[...base,'Hint: move the piece on '+m.best.slice(0,2)+'.'],buttons())],['Show answer',()=>reveal('Answer')],['Try again',()=>practice(i)],next];
   const paint=(fen,extra={})=>drawBoard(fen,flip,{last:prev?[prev.u.slice(0,2),prev.u.slice(2,4)]:[],onTap:tap,...extra});
-  function reveal(head){done=true;const c=new Chess(m.fen);play(c,m.best);drawBoard(c.fen(),flip,{last:[m.best.slice(0,2),m.best.slice(2,4)]});
+  function reveal(head){done=true;m.missed=true;schedule(g,m,false);const c=new Chess(m.fen);play(c,m.best);drawBoard(c.fen(),flip,{last:[m.best.slice(0,2),m.best.slice(2,4)]});
     info(head,m.why,[['Try again',()=>practice(i)],next])}
   async function tap(sq){if(done)return;const c=new Chess(m.fen),p=c.get(sq);
     if(p&&p.color===c.turn()){sel=sq;return paint(m.fen,{sel,targets:c.moves({square:sq,verbose:true}).map(x=>x.to)})}
@@ -589,13 +590,13 @@ function practice(i){show('play');cur=null;lineNav=null;moveList();token++;touch
     let good=u===m.best||c.isCheckmate(),a;
     try{if(!good){a=await evalFen(c.fen(),DEPTH+2);good=m.bestWin-(100-win(a.cp))<5}}catch(e){return info('Error',[e.message],[next])}
     if(!here())return;
-    if(good){m.solved=true;save();listMistakes();
+    if(good){m.solved=true;save();listMistakes();schedule(g,m,!m.missed);
       const head=u===m.best?`✓ ${san} is the best move!`:`✓ ${san} works too!`,why=`${san} ${motifs(m.fen,u).map(x=>x.text).join(', and ')}.`;
       solved({title:head,lines:[why],flip,next:['Next puzzle ▶',next[1]],extra:[['Try again',()=>practice(i)]],
         trail:[{fen:m.fen,last:prev?[prev.u.slice(0,2),prev.u.slice(2,4)]:[]},{fen:c.fen(),last:[mv.from,mv.to],san}]});
       $('say').textContent=why;
     }
-    else{paint(m.fen);addArrow(m.best,flip);const r=a.pv.length?line(c.fen(),a.pv,4).join(' '):'';info(`✗ ${san} isn't strong enough`,[r?'Your opponent can answer: '+r:'This throws away the advantage.'],buttons())}}
+    else{m.missed=true;schedule(g,m,false);paint(m.fen);addArrow(m.best,flip);const r=a.pv.length?line(c.fen(),a.pv,4).join(' '):'';info(`✗ ${san} isn't strong enough`,[r?'Your opponent can answer: '+r:'This throws away the advantage.'],buttons())}}
   paint(m.fen);info(title,base,buttons())}
 // after a solved puzzle: step through it with the arrows (never back past its start), or watch the best continuation
 function solved({title,lines,trail,flip,next,extra=[],decorate=()=>{}}){
@@ -632,10 +633,33 @@ function solved({title,lines,trail,flip,next,extra=[],decorate=()=>{}}){
 }
 const standing=cp=>cp>=9000?'You have a forced checkmate.':cp<=-9000?'They have a forced checkmate.':`Position now: ${cp>=0?'+':'−'}${Math.abs(cp/100).toFixed(1)} for you, ${cp>=300?'you are winning':cp>=150?'you are clearly better':cp>=50?'you are a bit better':cp>-50?'about even':cp>-150?'they are a bit better':'they are clearly better'}.`;
 // free practice: a random spot where you missed something worth having, played out until you get it
-let lastFree=null;
+let lastFree=null,reviewing=false;
 const MAXMOVES=8;
-async function freePractice(){
-  const all=sorted().flatMap(g=>g.mistakes.map(m=>({g,m})));
+// spaced repetition: a solved position comes back after 1, 3, 7, 21 then 60 days; a missed one tomorrow
+const GAPS=[1,3,7,21,60];
+const dayStart=days=>{const d=new Date();d.setHours(0,0,0,0);d.setDate(d.getDate()+days);return d.getTime()};
+const posKey=(g,m)=>g.id+'|'+m.i;
+function schedule(g,m,clean){
+  const all=store.get('reviews',{}),k=posKey(g,m),old=all[k],today=dayStart(0);
+  // solving it twice on the same day doesn't push it further away
+  const step=!clean?0:old?.day===today?old.step:Math.min(GAPS.length,(old?.step||0)+1);
+  all[k]={step,day:today,due:dayStart(clean?GAPS[Math.max(0,step-1)]:1)};
+  store.set('reviews',all);dueLabel();
+}
+// puzzles from your opponents' slips: players rated about like you
+const theirs=g=>!g.tags||!g.evals?[]:g.moves.flatMap((mv,i)=>mv.color!==g.color&&['Mistake','Miss','Blunder'].includes(g.tags[i])&&g.best[i]&&g.best[i]!==mv.u?
+  [{i,num:Math.floor(i/2)+1,fen:mv.fen,san:mv.san,played:mv.u,best:g.best[i],bestWin:win(mv.color==='w'?g.evals[i]:-g.evals[i]),theirs:true,solved:false}]:[]);
+const positions=()=>Object.values(games).flatMap(g=>[...g.mistakes,...theirs(g)].map(m=>({g,m})));
+function due(){const all=store.get('reviews',{}),now=Date.now();return positions().filter(x=>all[posKey(x.g,x.m)]?.due<=now)}
+function dueLabel(){
+  const all=store.get('reviews',{}),n=due().length,later=Object.values(all).filter(r=>r.due>Date.now()).length;
+  $('due').textContent=n?`📅 Review ${n} due today`:later?`📅 Nothing due yet (${later} coming up)`:'📅 Reviews appear after you solve some';
+  $('due').disabled=!n;
+}
+const nextPuzzle=()=>reviewing&&due().length?freePractice(true):freePractice();
+async function freePractice(review){
+  reviewing=review===true;
+  const all=reviewing?due():sorted().flatMap(g=>[...g.mistakes,...theirs(g)].map(m=>({g,m})));
   if(!all.length)return void($('say').textContent='Press "Analyze my games" first, so I have positions to give you.');
   show('play');cur=null;lineNav=null;touched=true;moveList();
   const mine=++token;
@@ -676,9 +700,10 @@ function solve(g,m,goal,first){
     return `${trade(m.fen,fen,side)}${net>0?` That is ${net} point${net>1?'s':''} of material gained.`:''}${why.length?' Also, '+why.join(', and ')+'.':''} The engine now says ${edge(cp)}${cp>=300?', which is winning':cp>=150?', clearly better':cp>=50?', a bit better':cp>-50?', about even':', still worse, but better than what happened in the game'}.`;
   };
   const over=(trail,history,cp,head)=>{
+    schedule(g,m,!goal.dirty);
     if(!goal.dirty&&!goal.counted){goal.counted=true;const n=store.get('streak',0)+1;store.set('streak',n);store.set('best',Math.max(n,store.get('best',0)));listMistakes()}
     const fen=trail[trail.length-1].fen,t=reward(fen,cp);
-    solved({title:head,lines:['Goal: '+goal.text,...history,t],trail,flip,decorate:label,next:['Next puzzle ▶',freePractice],
+    solved({title:head,lines:['Goal: '+goal.text,...history,t],trail,flip,decorate:label,next:['Next puzzle ▶',nextPuzzle],
       extra:[['↻ Do it again',()=>solve(g,m,goal,first)],['Keep playing vs computer',()=>theory.spar(fen,side,trail[trail.length-1].last)],['See the game',()=>review(g,m.i+1)]]});
     note(t);
   };
@@ -688,12 +713,12 @@ function solve(g,m,goal,first){
     sq.classList.add(ok?'yes':'no');b.className='badge onboard';b.style.background=ok?'#3fa34d':'#e23b3b';b.textContent=ok?'✓':'✗';b.setAttribute('aria-label',ok?'Correct move':'Wrong move');sq.append(b);
   };
   const verdict=c=>{$('ptext').firstElementChild.className='verdict '+c};
-  const spoil=()=>{goal.dirty=true;store.set('streak',0);listMistakes()};
+  const spoil=()=>{goal.dirty=true;schedule(g,m,false);store.set('streak',0);listMistakes()};
   // watch the whole idea, then see what it was worth
   const demo=async()=>{
     spoil();
     const at=++token,steps=walk(m.fen,first.pv,Math.min(16,goal.moves*2));
-    const stop=[['Now you try',()=>solve(g,m,goal,first)],['Next position',freePractice]];
+    const stop=[['Now you try',()=>solve(g,m,goal,first)],['Next position',nextPuzzle]];
     const said=[];
     for(let k=0;k<steps.length;k++){
       const x=steps[k];said.push(x.m.san);draw(x.fen,{last:[x.m.from,x.m.to]});
@@ -706,19 +731,19 @@ function solve(g,m,goal,first){
   const step=(fen,found,last,history,best,trail=[{fen,last}])=>{
     ++token;const c=new Chess(fen);let sel=null,tries=0;
     const title=`Free practice: your move ${found+1}`;
-    const head=found?'Keep going. You have not collected the reward yet.':`${date(g.time)} vs ${g.opp}. You are ${who}. In the game you played ${m.san}.`;
+    const head=found?'Keep going. You have not collected the reward yet.':m.theirs?`From a ${g.oppR}-rated player (${date(g.time)}). You are ${who}. They played ${m.san} here.`:`${date(g.time)} vs ${g.opp}. You are ${who}. In the game you played ${m.san}.`;
     const paint=(extra={})=>draw(fen,{last,onTap:tap,...extra});
     const mineAt=token,look=()=>best||evalFen(fen,DEPTH+2);
     const buttons=[['Hint',async()=>{const r=await look();if(mineAt===token)note('Look at the piece on '+r.pv[0].slice(0,2)+'.')}],
       ['Show me this move',async()=>{spoil();const r=await look();if(mineAt!==token)return;addArrow(r.pv[0],flip);note('Best is '+line(fen,r.pv,1)[0]+'. Play it to continue.')}],
-      ['Watch the whole idea',demo],['Next position',freePractice],['See the game',()=>review(g,m.i+1)]];
+      ['Watch the whole idea',demo],['Next position',nextPuzzle],['See the game',()=>review(g,m.i+1)]];
     const open=()=>{paint();info(title,['Goal: '+goal.text,head,...history],buttons);label()};
     async function tap(sq){
       const p=c.get(sq);
       if(p&&p.color===c.turn()){sel=sq;return paint({sel,targets:c.moves({square:sq,verbose:true}).map(x=>x.to)})}
       if(!sel)return;const mv=c.moves({square:sel,verbose:true}).find(x=>x.to===sq);if(!mv)return;sel=null;
       const after=new Chess(fen);play(after,uci(mv));
-      draw(after.fen(),{last:[mv.from,mv.to]});info(title,['Checking '+mv.san+'…'],[['Next position',freePractice]]);
+      draw(after.fen(),{last:[mv.from,mv.to]});info(title,['Checking '+mv.san+'…'],[['Next position',nextPuzzle]]);
       const at=token;
       try{
         const r=await look();if(at!==token)return;
@@ -769,7 +794,7 @@ function solve(g,m,goal,first){
   };
   step(m.fen,0,prev?[prev.u.slice(0,2),prev.u.slice(2,4)]:[],[],first);
 }
-$('free').onclick=freePractice;
+$('free').onclick=()=>freePractice();$('due').onclick=()=>freePractice(true);dueLabel();
 // buttons under the board
 const jumpTo=i=>{if(cur){touched=true;review(cur.g,Math.max(0,Math.min(cur.g.moves.length,i)))}};
 $('tfirst').onclick=()=>jumpTo(0);$('tlast').onclick=()=>jumpTo(1e4);
