@@ -271,6 +271,7 @@ function moveWhy(g,k){
 const ai=initAI({$,store,evalFen,line,current:fen=>{if(!cur)return null;const {g,i}=cur,at=i<g.moves.length?g.moves[i].fen:g.end;return at===fen&&i>0?g.moves[i-1]:null}});
 async function askProfessor(e){
   e.preventDefault();const q=$('q').value.trim();if(!q)return;
+  if(/^(remove|forget|change|delete)( my| the)? key$/i.test(q)){ai.forget();$('say').textContent='Key removed from this browser.';$('q').value='';return}
   const done=(ai.on()?null:smallTalk(q))||command(q);if(done){asking++;touched=true;$('say').textContent=done;$('q').value='';return}
   const fen=boardFen,id=++asking;
   touched=true;$('say').textContent='Let me think…';

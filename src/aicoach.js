@@ -19,15 +19,16 @@ export default function initAI({$,store,evalFen,line,current}){
   async function ask(q,fen){
     const res=await fetch(URL_,{method:'POST',headers:{'content-type':'application/json','x-goog-api-key':key()},
       body:JSON.stringify({systemInstruction:{parts:[{text:RULES}]},contents:[{role:'user',parts:[{text:`${await facts(fen)}\n\nQuestion: ${q}`}]}]})});
+    if([400,401,403].includes(res.status))$('aipanel').hidden=false;
     if(!res.ok)throw new Error(res.status===429?'The free limit is used up for now.':[400,401,403].includes(res.status)?'Google did not accept that key.':'Gemini returned error '+res.status+'.');
     const text=(await res.json()).candidates?.[0]?.content?.parts?.filter(p=>!p.thought).map(p=>p.text||'').join('').replace(/\*/g,'').trim();
     if(!text)throw new Error('Gemini sent no answer.');
     return text;
   }
-  const label=()=>{$('aistate').textContent=key()?'AI answers are ON.':'AI answers are off.';$('bai').textContent=key()?'🤖 AI coach: ON':'🤖 AI coach: OFF'};
-  $('bai').onclick=()=>{$('aipanel').hidden=!$('aipanel').hidden;if(!$('aipanel').hidden)$('aipanel').scrollIntoView({block:'nearest'})};
-  $('aisave').onclick=()=>{const v=$('aikey').value.trim();if(!v)return;store.set('aikey',v);$('aikey').value='';label()};
-  $('airemove').onclick=()=>{store.set('aikey','');label()};
+  // the key box only shows until a key is saved; after that the Professor is always the AI coach
+  const label=()=>{$('aipanel').hidden=!!key()};
+  $('aisave').onclick=()=>{const v=$('aikey').value.trim();if(!v)return;store.set('aikey',v);$('aikey').value='';label();$('say').textContent='I am ready. Ask me about any position.'};
+  $('aikey').onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();$('aisave').click()}};
   label();
-  return{on:()=>!!key(),ask};
+  return{on:()=>!!key(),ask,forget:()=>{store.set('aikey','');label()}};
 }
