@@ -613,10 +613,10 @@ function practice(i){show('play');cur=null;lineNav=null;moveList();token++;touch
   const prev=m.i>0?g.moves[m.i-1]:null;
   const title=`Move ${m.num}: find a better move (${g.color==='w'?'White':'Black'})`;
   const base=[`${date(g.time)} vs ${g.opp}. In the game you played ${m.san} (${m.label.toLowerCase()}).`];
-  const buttons=()=>[['Hint',()=>info(title,[...base,'Hint: move the piece on '+m.best.slice(0,2)+'.'],buttons())],['Show answer',()=>reveal('Answer')],['Try again',()=>practice(i)],next];
+  const buttons=()=>[['Hint',()=>info(title,[...base,'Hint: move the piece on '+m.best.slice(0,2)+'.'],buttons())],['Show answer',()=>reveal('Answer')],['Try again',()=>practice(i)],['🔍 Analysis board',()=>toAnalysis(m.fen,flip,()=>practice(i))],next];
   const paint=(fen,extra={})=>drawBoard(fen,flip,{last:prev?[prev.u.slice(0,2),prev.u.slice(2,4)]:[],onTap:tap,...extra});
   function reveal(head){done=true;m.missed=true;schedule(g,m,false);const c=new Chess(m.fen);play(c,m.best);drawBoard(c.fen(),flip,{last:[m.best.slice(0,2),m.best.slice(2,4)]});
-    const buttons=[['Try again',()=>practice(i)],next];info(head,['Working out why…'],buttons);const at=token;
+    const buttons=[['Try again',()=>practice(i)],['🔍 Analysis board',()=>toAnalysis(m.fen,flip,()=>practice(i))],next];info(head,['Working out why…'],buttons);const at=token;
     (async()=>{const b=await evalFen(m.fen,DEPTH+2),d=new Chess(m.fen);play(d,m.played);const a=d.isGameOver()?null:await evalFen(d.fen(),DEPTH+2);if(at!==token)return;
       const t=teach(m.fen,b,m.played,a);info(head,t,buttons);$('say').textContent=t.join(' ')})().catch(()=>at===token&&info(head,m.why,buttons))}
   async function tap(sq){if(done)return;const c=new Chess(m.fen),p=c.get(sq);
@@ -637,6 +637,8 @@ function practice(i){show('play');cur=null;lineNav=null;moveList();token++;touch
     }
     else{m.missed=true;schedule(g,m,false);paint(m.fen);addArrow(m.best,flip);info(`✗ ${san} isn't strong enough`,[problem(m.fen,u,a),'The arrow shows the better move. Press Show answer to hear why.'],buttons());$('say').textContent=problem(m.fen,u,a);lineNav={step:d=>{if(d<0)practice(i)},token}}}
   paint(m.fen);info(title,base,buttons())}
+// send a puzzle position to the analysis board, with a way back
+function toAnalysis(fen,flip,back){show('analysis');analysis.analyze(fen,flip,()=>{show('mistakes');back()})}
 // after a solved puzzle: step through it with the arrows (never back past its start), or watch the best continuation
 function solved({title,lines,trail,flip,next,extra=[],decorate=()=>{}}){
   const at=++token,side=flip?'b':'w',list=trail.slice();
@@ -645,7 +647,7 @@ function solved({title,lines,trail,flip,next,extra=[],decorate=()=>{}}){
     const x=list[k];drawBoard(x.fen,flip,{last:x.last});
     const said=list.slice(1).map((y,i)=>i+1===k?'['+y.san+']':y.san).join(' ');
     info(title,[...lines,(extended?'Best moves: ':'Your line: ')+said,...(now===null?[]:[standing(now)]),'Use ← → to step through the moves.'],
-      [next,['★ Show best moves',best],['◀',()=>step(-1)],['▶',()=>step(1)],...extra]);
+      [next,['★ Show best moves',best],['◀',()=>step(-1)],['▶',()=>step(1)],['🔍 Analysis board',()=>toAnalysis(list[k].fen,flip,()=>{token=at;show('play');render()})],...extra]);
     decorate();lineNav={step,token};
   };
   const step=d=>{playing++;k=Math.max(0,Math.min(list.length-1,k+d));render()};
@@ -824,7 +826,7 @@ function solve(g,m,goal,first){
     const mineAt=token,look=()=>best||evalFen(fen,DEPTH+2);
     const buttons=[['Hint',async()=>{const r=await look();if(mineAt===token)note('Look at the piece on '+r.pv[0].slice(0,2)+'.')}],
       ['Show me this move',async()=>{spoil();const r=await look();if(mineAt!==token)return;addArrow(r.pv[0],flip);note(idea(fen,r).join(' ')+' Play it to continue.')}],
-      ['Watch the whole idea',demo],['Next position',nextPuzzle],seeGame(g,m)];
+      ['Watch the whole idea',demo],['🔍 Analysis board',()=>toAnalysis(fen,flip,()=>step(fen,found,last,history,best,trail))],['Next position',nextPuzzle],seeGame(g,m)];
     const open=()=>{lineNav=null;paint();info(title,['Goal: '+goal.text,head,...history],buttons);label()};
     async function tap(sq){
       const p=c.get(sq);
