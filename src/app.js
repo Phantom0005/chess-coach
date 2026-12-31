@@ -399,7 +399,7 @@ function drawMine(){
 }
 const squareAt=e=>document.elementFromPoint(e.clientX,e.clientY)?.closest('#board .sq')?.dataset.sq;
 $('board').addEventListener('contextmenu',e=>e.preventDefault());
-$('board').addEventListener('pointerdown',e=>{if(e.button===2){e.preventDefault();rightFrom=squareAt(e)}else if(e.button===0)rightFrom=null},true);
+$('board').addEventListener('pointerdown',e=>{if(e.button===2){e.preventDefault();rightFrom=squareAt(e)}else if(e.button===0){rightFrom=null;if(mineArrows.size){mineArrows.clear();drawMine()}}},true);
 document.addEventListener('pointerup',e=>{if(e.button!==2)return;const from=rightFrom,to=squareAt(e);rightFrom=null;if(!from||!to||from===to)return;
   const u=from+to;mineArrows.has(u)?mineArrows.delete(u):mineArrows.add(u);drawMine()});
 function flipBoard(){
