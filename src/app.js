@@ -620,36 +620,17 @@ function review(g,i){show('play');cur={g,i};lineNav=null;
   // the played move was fine, so the best-move arrow is only a faint suggestion
   if(!hints&&prev&&g.tags&&!['Inaccuracy','Mistake','Miss','Blunder'].includes(g.tags[i-1]))$('board').querySelector('.arrow:not(.mine)')?.classList.add('faint');
 }
-function practice(i){show('play');cur=null;lineNav=null;moveList();token++;touched=true;const {g,m}=queue[i];{const log=store.get('seenPos',{});log[m.fen]=Date.now();store.set('seenPos',log)}const flip=g.color==='b';let sel=null,done=false;
-  const next=['Next puzzle ▶',()=>practice((i+1)%queue.length)];
-  const prev=m.i>0?g.moves[m.i-1]:null;
-  const title=`Move ${m.num}: find a better move (${g.color==='w'?'White':'Black'})`;
-  const base=[`${date(g.time)} vs ${g.opp}. In the game you played ${m.san} (${m.label.toLowerCase()}).`];
-  const hint=hinter(flip);
-  const buttons=()=>[['Hint',()=>{const t=hint(m.best);$('say').textContent=t}],['Show answer',()=>reveal('Answer')],['Try again',()=>practice(i)],['🔍 Analysis board',()=>toAnalysis(m.fen,flip,()=>practice(i))],next];
-  const paint=(fen,extra={})=>drawBoard(fen,flip,{last:prev?[prev.u.slice(0,2),prev.u.slice(2,4)]:[],onTap:tap,...extra});
-  function reveal(head){done=true;m.missed=true;schedule(g,m,false);const c=new Chess(m.fen);play(c,m.best);drawBoard(c.fen(),flip,{last:[m.best.slice(0,2),m.best.slice(2,4)]});
-    const buttons=[['Try again',()=>practice(i)],['🔍 Analysis board',()=>toAnalysis(m.fen,flip,()=>practice(i))],next];info(head,['Working out why…'],buttons);const at=token;
-    (async()=>{const b=await evalFen(m.fen,DEPTH+2),d=new Chess(m.fen);play(d,m.played);const a=d.isGameOver()?null:await evalFen(d.fen(),DEPTH+2);if(at!==token)return;
-      const t=teach(m.fen,b,m.played,a);info(head,t,buttons);$('say').textContent=t.join(' ')})().catch(()=>at===token&&info(head,m.why,buttons))}
-  async function tap(sq){if(done)return;const c=new Chess(m.fen),p=c.get(sq);
-    if(p&&p.color===c.turn()){sel=sq;return paint(m.fen,{sel,targets:c.moves({square:sq,verbose:true}).map(x=>x.to)})}
-    if(!sel)return;const legal=c.moves({square:sel,verbose:true}).filter(x=>x.to===sq);if(!legal.length)return;
-    let mv=legal[0];if(mv.promotion){const w=(prompt('Promote to q, r, b or n','q')||'q').toLowerCase();mv=legal.find(x=>x.promotion===w)||mv}
-    done=true;const u=uci(mv),san=play(c,u).san;paint(c.fen(),{last:[mv.from,mv.to]});info('Checking '+san+'…',[],[]);
-    const here=()=>view==='play'&&$('ptitle').textContent==='Checking '+san+'…';
-    let good=u===m.best||c.isCheckmate(),a;
-    try{if(!good){a=await evalFen(c.fen(),DEPTH+2);good=m.bestWin-(100-win(a.cp))<5}}catch(e){return info('Error',[e.message],[next])}
-    if(!here())return;
-    if(good){m.solved=true;countSolved(m.fen);save();listMistakes();schedule(g,m,!m.missed);
-      const head=u===m.best?`✓ ${san} is the best move!`:`✓ ${san} works too!`,why=idea(m.fen,u===m.best?await evalFen(m.fen,DEPTH+2):{pv:[u,...(a?.pv||[])],cp:-(a?.cp??0),mate:0}).join(' ');
-      if(!here())return;
-      solved({title:head,lines:[why],flip,next:['Next puzzle ▶',next[1]],extra:[['Try again',()=>practice(i)]],
-        trail:[{fen:m.fen,last:prev?[prev.u.slice(0,2),prev.u.slice(2,4)]:[]},{fen:c.fen(),last:[mv.from,mv.to],san}]});
-      $('say').textContent=why;
-    }
-    else{m.missed=true;schedule(g,m,false);paint(m.fen);addArrow(m.best,flip);info(`✗ ${san} isn't strong enough`,[problem(m.fen,u,a),'The arrow shows the better move. Press Show answer to hear why.'],buttons());$('say').textContent=problem(m.fen,u,a);lineNav={step:d=>{if(d<0)practice(i)},token}}}
-  paint(m.fen);info(title,base,buttons())}
+// your own mistakes, played out until the advantage is really yours
+async function practice(i){show('play');cur=null;lineNav=null;moveList();touched=true;const {g,m}=queue[i];{const log=store.get('seenPos',{});log[m.fen]=Date.now();store.set('seenPos',log)}
+  const at=++token,name=`Move ${m.num}`,next=()=>practice((i+1)%queue.length);
+  drawBoard(m.fen,g.color==='b');info(name,['Setting up the puzzle…'],[['Next puzzle ▶',next]]);
+  try{
+    const r=await evalFen(m.fen,DEPTH+2);if(at!==token)return;
+    const goal=findGoal(m.fen,r)||{type:'defend',moves:1,text:'Find the move that keeps you out of trouble.'};
+    goal.level=difficulty(m.fen,r.pv[0],goal,store.get('elo')||800);
+    solve(g,m,goal,r,{name,next});
+  }catch(e){if(at===token)info(name,[e.message],[['Try again',()=>practice(i)],['Next puzzle ▶',next]])}
+}
 // send a puzzle position to the analysis board, with a way back
 function toAnalysis(fen,flip,back){show('analysis');analysis.analyze(fen,flip,()=>{show('mistakes');back()})}
 // after a solved puzzle: step through it with the arrows (never back past its start), or watch the best continuation
@@ -689,9 +670,16 @@ function solved({title,lines,trail,flip,next,extra=[],decorate=()=>{}}){
 const standing=cp=>cp>=9000?'You have a forced checkmate.':cp<=-9000?'They have a forced checkmate.':`Position now: ${cp>=0?'+':'−'}${Math.abs(cp/100).toFixed(1)} for you, ${cp>=300?'you are winning':cp>=150?'you are clearly better':cp>=50?'you are a bit better':cp>-50?'about even':cp>-150?'they are a bit better':'they are clearly better'}.`;
 // free practice: a random spot where you missed something worth having, played out until you get it
 let reviewing=false,fetching=null;
-const MAXMOVES=5;
-// does the engine line win material that stays won, within your next two moves?
-function pending(fen,pv,side,start){const b=walk(fen,pv,5).map(x=>balance(x.fen,side)-start);return[1,3].some(i=>b[i]>=1&&(b[i+1]??b[i])>=1)}
+const MAXMOVES=6;
+// does the engine line win material that stays won, within your next few moves?
+function pending(fen,pv,side,start,moves){const b=walk(fen,pv,moves*2+1).map(x=>balance(x.fen,side)-start);return b.some((v,i)=>i%2&&v>=1&&(b[i+1]??v)>=1)}
+// what their reply is up to, so you know what you are answering
+function purpose(fen,u){const t=motifs(fen,u).filter(x=>x.kind!=='quiet').map(x=>x.text.replace(/\byour\b/g,'their'));return t.length?', which '+t[0]:''}
+// the habit to take into your next game
+const LESSONS={mate:'look at every check first. One of them may end the game.',free:'before you move, check whether any of their pieces can simply be taken.',fork:'look for one move that attacks two things at once, especially with knights and the queen.',
+  pin:'when two of their pieces line up, see if a bishop, rook or queen can pin them.',skewer:'when their king or queen has a piece behind it, hit the front one.',matethreat:'a threat of mate forces their reply, which buys you a free move.',
+  check:'try your checks. They have to answer, so you control what happens next.',threat:'attack something and make them react to you.',trade:'work out the whole trade before deciding, counting what is left at the end.',quiet:'when nothing is forcing, improve your worst piece and keep your king safe.'};
+function lesson(fen,u){const k=motifs(fen,u).map(x=>x.kind);return'Remember for next game: '+LESSONS[['mate','fork','skewer','pin','free','matethreat','check','threat','trade','quiet'].find(x=>k.includes(x))||'quiet']}
 // spaced repetition: a solved position comes back after 1, 3, 7, 21 then 60 days; a missed one tomorrow
 const GAPS=[1,3,7,21,60];
 const dayStart=days=>{const d=new Date();d.setHours(0,0,0,0);d.setDate(d.getDate()+days);return d.getTime()};
@@ -791,7 +779,8 @@ async function freePractice(review){
   solve(pick.g,pick.m,goal,r);
 }
 const seeGame=(g,m)=>['See the game',()=>g.stranger?window.open(g.id,'_blank','noopener'):review(g,m.i+1)];
-function solve(g,m,goal,first){
+function solve(g,m,goal,first,opts={}){
+  const nextUp=opts.next||nextPuzzle,name=opts.name||'Free practice';
   const side=m.fen.split(' ')[1],flip=side==='b',startBal=balance(m.fen,side);
   const prev=m.i>0?g.moves[m.i-1]:null,who=side==='w'?'White':'Black';
   const note=t=>{$('say').textContent=t};
@@ -809,8 +798,9 @@ function solve(g,m,goal,first){
     schedule(g,m,!goal.dirty);
     if(!goal.dirty&&!goal.counted){goal.counted=true;const n=store.get('streak',0)+1;store.set('streak',n);store.set('best',Math.max(n,store.get('best',0)));listMistakes()}
     const fen=trail[trail.length-1].fen,t=reward(fen,cp);
-    solved({title:head,lines:['Goal: '+goal.text,...history,t],trail,flip,decorate:label,next:['Next puzzle ▶',nextPuzzle],
-      extra:[['↻ Do it again',()=>solve(g,m,goal,first)],['Keep playing vs computer',()=>theory.spar(fen,side,trail[trail.length-1].last)],seeGame(g,m)]});
+    const mine=!g.stranger&&!m.theirs,then=mine&&m.why?[`Back in your game you played ${m.san}. ${[].concat(m.why).join(' ')}`]:[];
+    solved({title:head,lines:['Goal: '+goal.text,...history,t,...then,lesson(m.fen,first.pv[0])],trail,flip,decorate:label,next:['Next puzzle ▶',nextUp],
+      extra:[['↻ Do it again',()=>solve(g,m,goal,first,opts)],['Keep playing vs computer',()=>theory.spar(fen,side,trail[trail.length-1].last)],seeGame(g,m)]});
     note(t);
   };
   const mark=(fen,mv,ok)=>{
@@ -824,7 +814,7 @@ function solve(g,m,goal,first){
   const demo=async()=>{
     spoil();
     const at=++token,steps=walk(m.fen,first.pv,Math.min(16,goal.moves*2));
-    const stop=[['Now you try',()=>solve(g,m,goal,first)],['Next position',nextPuzzle]];
+    const stop=[['Now you try',()=>solve(g,m,goal,first,opts)],['Next puzzle ▶',nextUp]];
     const said=[];
     for(let k=0;k<steps.length;k++){
       const x=steps[k];said.push(x.m.san);draw(x.fen,{last:[x.m.from,x.m.to]});
@@ -836,7 +826,7 @@ function solve(g,m,goal,first){
   };
   const step=(fen,found,last,history,best,trail=[{fen,last}])=>{
     ++token;const c=new Chess(fen);let sel=null,tries=0;
-    const title=`Free practice: your move ${found+1}`;
+    const title=`${name}: your move ${found+1}`;
     // a stranger's puzzle is from the analyzed player's side; an opponent's slip is from the other side of your game
     const head=found?'Keep going. You have not collected the reward yet.':`${versus(g)} · ${date(g.time)}. You are ${who}. ${g.stranger||m.theirs?'They':'In the game you'} played ${m.san}${g.stranger||m.theirs?' here':''}.`;
     const paint=(extra={})=>draw(fen,{last,onTap:tap,...extra});
@@ -844,14 +834,14 @@ function solve(g,m,goal,first){
     const hint=hinter(flip);
     const buttons=[['Hint',async()=>{const r=await look();if(mineAt===token)note(hint(r.pv[0]))}],
       ['Show me this move',async()=>{spoil();const r=await look();if(mineAt!==token)return;addArrow(r.pv[0],flip);note(idea(fen,r).join(' ')+' Play it to continue.')}],
-      ['Watch the whole idea',demo],['🔍 Analysis board',()=>toAnalysis(fen,flip,()=>step(fen,found,last,history,best,trail))],['Next position',nextPuzzle],seeGame(g,m)];
+      ['Watch the whole idea',demo],['🔍 Analysis board',()=>toAnalysis(fen,flip,()=>step(fen,found,last,history,best,trail))],['Next puzzle ▶',nextUp],seeGame(g,m)];
     const open=()=>{lineNav=null;paint();info(title,['Goal: '+goal.text,head,...history],buttons);label()};
     async function tap(sq){
       const p=c.get(sq);
       if(p&&p.color===c.turn()){sel=sq;return paint({sel,targets:c.moves({square:sq,verbose:true}).map(x=>x.to)})}
       if(!sel)return;const mv=c.moves({square:sel,verbose:true}).find(x=>x.to===sq);if(!mv)return;sel=null;
       const after=new Chess(fen);play(after,uci(mv));
-      draw(after.fen(),{last:[mv.from,mv.to]});info(title,['Checking '+mv.san+'…'],[['Next position',nextPuzzle]]);
+      draw(after.fen(),{last:[mv.from,mv.to]});info(title,['Checking '+mv.san+'…'],[['Next puzzle ▶',nextUp]]);
       const at=token;
       try{
         const r=await look();if(at!==token)return;
@@ -880,19 +870,20 @@ function solve(g,m,goal,first){
         const done=found+1,hist=[...history,`✓ ${done}. ${because}`];
         if(!found){m.solved=true;save();listMistakes()}
         const mineTrail=[...trail,{fen:after.fen(),last:[mv.from,mv.to],san:mv.san}];
-        const end=(t,v,h)=>over(t,h,v,'Free practice: you got it');
+        const end=(t,v,h)=>over(t,h,v,`${name}: you got it`);
         if(after.isGameOver())return end(mineTrail,cp,hist);
         const next=walk(after.fen(),a.pv,2),net=balance(after.fen(),side)-startBal;
         // collected: the gain is on the board and their best reply is not another capture
         // keep going only while you are clearly ahead (+1) and there is still material to collect; mates play to the end
-        const collected=net>=1&&!next[0]?.loud,got=goal.type!=='mate'&&(collected||cp<100||!pending(after.fen(),a.pv,side,startBal));
+        const want=goal.type==='material'?goal.points:1,collected=net>=want&&!next[0]?.loud,
+          got=goal.type!=='mate'&&(collected||cp<100||!pending(after.fen(),a.pv,side,startBal,goal.type==='material'?5:2));
         if(got)return end(mineTrail,cp,hist);
-        note('Correct! Watch my reply…');
-        const om=next[0].m,f2=next[0].fen,l2=[om.from,om.to],h2=[...hist,`They played ${om.san}`];
+        note('Correct! Watch their reply…');
+        const om=next[0].m,f2=next[0].fen,l2=[om.from,om.to],h2=[...hist,`They played ${om.san}${purpose(after.fen(),uci(om))}. What now?`];
         const full=[...mineTrail,{fen:f2,last:l2,san:om.san}];
         if(new Chess(f2).isGameOver())return end(full,cp,h2);
         const now=balance(f2,side)-startBal;
-        if((goal.type==='material'&&now>=goal.points&&!next[1]?.loud)||done>=MAXMOVES)return end(full,cp,h2);
+        if((goal.type==='material'&&now>=goal.points&&!next[1]?.loud)||(goal.type!=='mate'&&done>=MAXMOVES))return end(full,cp,h2);
         step(f2,done,l2,h2,null,full);
       }catch(e){if(at===token){open();note(e.message)}}
     }
