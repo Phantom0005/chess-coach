@@ -388,10 +388,10 @@ function addBadge(badge){
 }
 let userFlip=false,lastDraw=null,overlays=[],replaying=false;
 // your own calculation arrows: right-drag to draw, draw the same one again to remove it
-const mineArrows=new Set();let mineFen='',rightFrom=null;
+const mineArrows=new Set(),mineSquares=new Set();let mineFen='',rightFrom=null;
 function drawMine(){
-  if(boardFen.split(' ')[0]!==mineFen){mineArrows.clear();mineFen=boardFen.split(' ')[0]}
-  const el=$('board');el.querySelector('.mine')?.remove();if(!mineArrows.size)return;
+  if(boardFen.split(' ')[0]!==mineFen){mineArrows.clear();mineSquares.clear();mineFen=boardFen.split(' ')[0]}
+  const el=$('board');el.querySelector('.mine')?.remove();for(const d of el.querySelectorAll('.sq'))d.classList.toggle('red',mineSquares.has(d.dataset.sq));if(!mineArrows.size)return;
   const flip=boardFlip!==userFlip,xy=s=>{const f=s.charCodeAt(0)-97,r=+s[1]-1;return flip?[7-f+.5,r+.5]:[f+.5,7-r+.5]};
   const shapes=[...mineArrows].map(u=>{const [x1,y1]=xy(u.slice(0,2)),[x2,y2]=xy(u.slice(2)),a=Math.atan2(y2-y1,x2-x1),c=Math.cos(a),n=Math.sin(a),bx=x2-c*.45,by=y2-n*.45;
     return `<line data-arrow="${u}" x1="${x1}" y1="${y1}" x2="${bx}" y2="${by}" stroke="#ff9a1f" stroke-width=".18" stroke-linecap="round"/><polygon fill="#ff9a1f" points="${x2},${y2} ${bx-n*.28},${by+c*.28} ${bx+n*.28},${by-c*.28}"/>`}).join('');
@@ -399,9 +399,10 @@ function drawMine(){
 }
 const squareAt=e=>document.elementFromPoint(e.clientX,e.clientY)?.closest('#board .sq')?.dataset.sq;
 $('board').addEventListener('contextmenu',e=>e.preventDefault());
-$('board').addEventListener('pointerdown',e=>{if(e.button===2){e.preventDefault();rightFrom=squareAt(e)}else if(e.button===0){rightFrom=null;if(mineArrows.size){mineArrows.clear();drawMine()}}},true);
-document.addEventListener('pointerup',e=>{if(e.button!==2)return;const from=rightFrom,to=squareAt(e);rightFrom=null;if(!from||!to||from===to)return;
-  const u=from+to;mineArrows.has(u)?mineArrows.delete(u):mineArrows.add(u);drawMine()});
+$('board').addEventListener('pointerdown',e=>{if(e.button===2){e.preventDefault();rightFrom=squareAt(e)}else if(e.button===0){rightFrom=null;if(mineArrows.size||mineSquares.size){mineArrows.clear();mineSquares.clear();drawMine()}}},true);
+document.addEventListener('pointerup',e=>{if(e.button!==2)return;const from=rightFrom,to=squareAt(e);rightFrom=null;if(!from||!to)return;
+  // a click marks the square red, a drag draws an arrow; doing it again removes it
+  const set=from===to?mineSquares:mineArrows,u=from===to?from:from+to;set.has(u)?set.delete(u):set.add(u);drawMine()});
 function flipBoard(){
   if(!lastDraw)return;userFlip=!userFlip;replaying=true;shownBoard=null;
   drawBoard(...lastDraw);overlays.forEach(f=>f());replaying=false;
