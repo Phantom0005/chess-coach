@@ -633,7 +633,7 @@ function solved({title,lines,trail,flip,next,extra=[],decorate=()=>{}}){
 }
 const standing=cp=>cp>=9000?'You have a forced checkmate.':cp<=-9000?'They have a forced checkmate.':`Position now: ${cp>=0?'+':'−'}${Math.abs(cp/100).toFixed(1)} for you, ${cp>=300?'you are winning':cp>=150?'you are clearly better':cp>=50?'you are a bit better':cp>-50?'about even':cp>-150?'they are a bit better':'they are clearly better'}.`;
 // free practice: a random spot where you missed something worth having, played out until you get it
-let lastFree=null,reviewing=false;
+let reviewing=false,fetching=null;
 const MAXMOVES=8;
 // spaced repetition: a solved position comes back after 1, 3, 7, 21 then 60 days; a missed one tomorrow
 const GAPS=[1,3,7,21,60];
@@ -657,7 +657,7 @@ async function findStrangers(){
   if(busy)return note('Still analyzing your games. Try again when that finishes.');
   const elo=store.get('elo'),names=[...new Set(Object.values(games).map(g=>g.opp))].sort(()=>Math.random()-.5),me=user.toLowerCase();
   if(!elo||!names.length)return note('Analyze your own games first, so I know your rating and where to look.');
-  busy=true;stop=false;$('others').disabled=true;$('go').textContent='Stop';
+  busy=true;stop=false;$('go').textContent='Stop';
   const used=new Set(strangers.map(x=>x.id));let done=0,found=0;
   try{
     for(const name of names.slice(0,12)){
@@ -674,9 +674,9 @@ async function findStrangers(){
       for(const m of rec.mistakes){strangers.push({id:rec.id,time:rec.time,rating:p.rating,m});found++}
       strangers=strangers.slice(-150);store.set('strangers',strangers);
     }
-    note(found?`Added ${found} puzzles from players near your rating. Press Free practice.`:'I could not find any new ones this time. Try again later.');
+    note(found?`${found} new puzzles from players near your rating are ready.`:'I could not find any new ones this time. Try again later.');
   }catch(e){note(e.message)}
-  busy=false;stop=false;$('others').disabled=false;$('progress').hidden=true;$('go').textContent='Analyze my games';listMistakes();
+  busy=false;stop=false;$('progress').hidden=true;$('go').textContent='Analyze my games';listMistakes();
 }
 const positions=()=>[...strangerPool(),...Object.values(games).flatMap(g=>[...g.mistakes,...theirs(g)].map(m=>({g,m})))];
 function due(){const all=store.get('reviews',{}),now=Date.now();return positions().filter(x=>all[posKey(x.g,x.m)]?.due<=now)}
@@ -688,14 +688,31 @@ function dueLabel(){
 const nextPuzzle=()=>reviewing&&due().length?freePractice(true):freePractice();
 async function freePractice(review){
   reviewing=review===true;
-  const all=reviewing?due():[...sorted().flatMap(g=>[...g.mistakes,...theirs(g)].map(m=>({g,m}))),...strangerPool()];
-  if(!all.length)return void($('say').textContent='Press "Analyze my games" first, so I have positions to give you.');
+  const src=$('src').value,newOnly=$('newonly').checked;
+  // every position you've been shown is remembered, so new ones come first
+  const seen=store.get('seenPos',{}),done=store.get('reviews',{}),when=x=>seen[x.m.fen]||(done[posKey(x.g,x.m)]?1:0);
+  const collect=()=>{const mineList=sorted().flatMap(g=>g.mistakes.map(m=>({g,m}))),others=[...sorted().flatMap(g=>theirs(g).map(m=>({g,m}))),...strangerPool()];
+    return src==='mine'?mineList:src==='others'?others:[...mineList,...others]};
+  let all=reviewing?due():collect();
+  if(!reviewing&&src!=='mine'&&Object.keys(games).length){
+    const left=all.filter(x=>x.m.theirs&&!when(x)).length;
+    // running low: look up more players near your rating in the background
+    if(left<4&&!busy&&!fetching)fetching=findStrangers().finally(()=>{fetching=null});
+    if(!left&&fetching&&(src==='others'||all.every(when))){
+      show('play');cur=null;lineNav=null;const wait=++token;
+      info('Free practice',['Finding new positions from players near your rating. This can take a minute…'],[]);
+      await fetching;if(wait!==token)return;all=collect();
+    }
+  }
+  if(!reviewing&&newOnly)all=all.filter(x=>!when(x));
+  if(!all.length){const why=!Object.keys(games).length?'Press "Analyze my games" first, so I have positions to give you.':newOnly?'You have seen every position in this filter. Untick "New only" to replay old ones.':'No positions in this filter yet.';$('say').textContent=why;show('play');return info('Free practice',[why],[])}
   show('play');cur=null;lineNav=null;touched=true;moveList();
   const mine=++token;
   info('Free practice',['Finding you a position with something to win…'],[]);
-  // unsolved first, then in random order
+  // never seen first (in random order), otherwise the ones seen longest ago
   const shuffle=a=>a.map(x=>[Math.random(),x]).sort((p,q)=>p[0]-q[0]).map(p=>p[1]);
-  const pool=shuffle(all).filter(x=>x.m!==lastFree||all.length===1).sort((x,y)=>(x.m.solved-y.m.solved)||((y.m.bestWin>=58)-(x.m.bestWin>=58)));
+  const fresh=shuffle(all.filter(x=>!when(x))).sort((x,y)=>(y.m.bestWin>=58)-(x.m.bestWin>=58));
+  const pool=reviewing?shuffle(all):fresh.length?fresh:[...all].sort((x,y)=>when(x)-when(y)).slice(0,Math.max(1,Math.ceil(all.length/2)));
   let pick,goal,r,level;
   // choose which difficulty to aim for, based on your rating
   const elo=store.get('elo',1200),odds=mix(elo);
@@ -713,7 +730,8 @@ async function freePractice(review){
     if(!pick){pick=pool[0];r=await evalFen(pick.m.fen,DEPTH+2);if(mine!==token)return;goal={type:'defend',moves:2,text:'Stay out of trouble. There is nothing to win here, only a better move than yours.'};level='hard'}
   }catch(e){return info('Free practice',[e.message],[['Try another',freePractice]])}
   goal.level=level;goal.dirty=goal.counted=false;
-  lastFree=pick.m;solve(pick.g,pick.m,goal,r);
+  const log=store.get('seenPos',{});log[pick.m.fen]=Date.now();store.set('seenPos',log);
+  solve(pick.g,pick.m,goal,r);
 }
 const seeGame=(g,m)=>['See the game',()=>g.stranger?window.open(g.id,'_blank','noopener'):review(g,m.i+1)];
 function solve(g,m,goal,first){
@@ -824,7 +842,7 @@ function solve(g,m,goal,first){
   };
   step(m.fen,0,prev?[prev.u.slice(0,2),prev.u.slice(2,4)]:[],[],first);
 }
-$('free').onclick=()=>freePractice();$('others').onclick=findStrangers;$('due').onclick=()=>freePractice(true);dueLabel();
+$('free').onclick=()=>freePractice();$('src').value=store.get('src','mix');$('newonly').checked=store.get('newonly',false);$('src').onchange=()=>store.set('src',$('src').value);$('newonly').onchange=()=>store.set('newonly',$('newonly').checked);$('due').onclick=()=>freePractice(true);dueLabel();
 // buttons under the board
 const jumpTo=i=>{if(cur){touched=true;review(cur.g,Math.max(0,Math.min(cur.g.moves.length,i)))}};
 $('tfirst').onclick=()=>jumpTo(0);$('tlast').onclick=()=>jumpTo(1e4);
