@@ -562,9 +562,32 @@ function practice(i){show('play');cur=null;lineNav=null;moveList();token++;touch
     let good=u===m.best||c.isCheckmate(),a;
     try{if(!good){a=await evalFen(c.fen(),DEPTH+2);good=m.bestWin-(100-win(a.cp))<5}}catch(e){return info('Error',[e.message],[next])}
     if(!here())return;
-    if(good){m.solved=true;save();listMistakes();info(u===m.best?`✓ ${san} is the best move!`:`✓ ${san} works too!`,m.why.filter(x=>x.startsWith('Best line')||x.startsWith('Better was')),[['Try again',()=>practice(i)],next])}
+    if(good){m.solved=true;save();listMistakes();
+      const head=u===m.best?`✓ ${san} is the best move!`:`✓ ${san} works too!`,why=`${san} ${motifs(m.fen,u).map(x=>x.text).join(', and ')}.`;
+      playOut(c.fen(),flip,[mv.from,mv.to],(said,now,finished)=>info(head,[why,...(said.length?['How it continues: '+said.join(' ')+(finished?'':' …')]:['Showing how it continues…']),...(finished?[standing(now)]:[])],[['Try again',()=>practice(i)],next]));
+    }
     else{paint(m.fen);addArrow(m.best,flip);const r=a.pv.length?line(c.fen(),a.pv,4).join(' '):'';info(`✗ ${san} isn't strong enough`,[r?'Your opponent can answer: '+r:'This throws away the advantage.'],buttons())}}
   paint(m.fen);info(title,base,buttons())}
+// after a solved puzzle, both sides play a few best moves so you can see where it leads
+async function playOut(fen,flip,last,show,plies=4){
+  const at=++token;let f=fen,cp;const said=[];
+  drawBoard(f,flip,{last});show(said,null,false);
+  const side=flip?'b':'w';
+  try{
+    for(let k=0;k<plies;k++){
+      if(new Chess(f).isGameOver())break;
+      const r=await evalFen(f,DEPTH+2);if(at!==token)return;
+      await new Promise(ok=>setTimeout(ok,1100));if(at!==token)return;
+      const c=new Chess(f),m=play(c,r.pv[0]);if(!m)break;
+      f=c.fen();said.push(m.san);drawBoard(f,flip,{last:[m.from,m.to]});show(said,null,false);
+    }
+    const c=new Chess(f);
+    if(!c.isGameOver()){const r=await evalFen(f,DEPTH+2);if(at!==token)return;cp=c.turn()===side?r.cp:-r.cp}
+    else cp=c.isCheckmate()?(c.turn()===side?-10000:10000):0;
+    show(said,cp,true);
+  }catch(e){if(at===token)$('say').textContent=e.message}
+}
+const standing=cp=>cp>=9000?'You have a forced checkmate.':cp<=-9000?'They have a forced checkmate.':`Position now: ${cp>=0?'+':'−'}${Math.abs(cp/100).toFixed(1)} for you, ${cp>=300?'you are winning':cp>=150?'you are clearly better':cp>=50?'you are a bit better':cp>-50?'about even':cp>-150?'they are a bit better':'they are clearly better'}.`;
 // free practice: a random spot where you missed something worth having, played out until you get it
 let lastFree=null;
 const MAXMOVES=8;
@@ -600,7 +623,7 @@ function solve(g,m,goal,first){
   const side=m.fen.split(' ')[1],flip=side==='b',startBal=balance(m.fen,side);
   const prev=m.i>0?g.moves[m.i-1]:null,who=side==='w'?'White':'Black';
   const note=t=>{$('say').textContent=t};
-  const draw=(fen,extra)=>{drawBoard(fen,flip,extra);$('evalbar').classList.add('off')};
+  const draw=(fen,extra)=>{drawBoard(fen,flip,extra)};
   const label=()=>{const d=document.createElement('p');d.className='level '+goal.level;d.textContent={easy:'Easy',moderate:'Moderate',hard:'Hard'}[goal.level];$('ptext').prepend(d)};
   const edge=cp=>cp>=9000?'a forced checkmate':`${cp>=0?'+':'−'}${Math.abs(cp/100).toFixed(1)} for you`;
   // what you have to show for it, in words
@@ -610,9 +633,14 @@ function solve(g,m,goal,first){
     return `${trade(m.fen,fen,side)}${net>0?` That is ${net} point${net>1?'s':''} of material gained.`:''}${why.length?' Also, '+why.join(', and ')+'.':''} The engine now says ${edge(cp)}${cp>=300?', which is winning':cp>=150?', clearly better':cp>=50?', a bit better':cp>-50?', about even':', still worse, but better than what happened in the game'}.`;
   };
   const over=(fen,last,history,cp,head)=>{
-    const t=reward(fen,cp);draw(fen,{last});
-    info(head,['Goal: '+goal.text,...history,t],[['Next position',freePractice],['↻ Do it again',()=>solve(g,m,goal,first)],['Keep playing vs computer',()=>theory.spar(fen,side,last)],['See the game',()=>review(g,m.i+1)]]);
-    label();note(t);
+    const t=reward(fen,cp);
+    const screen=extra=>{info(head,['Goal: '+goal.text,...history,t,...extra],[['Next position',freePractice],['↻ Do it again',()=>solve(g,m,goal,first)],['Keep playing vs computer',()=>theory.spar(fen,side,last)],['See the game',()=>review(g,m.i+1)]]);
+    label()};
+    playOut(fen,flip,last,(said,now,finished)=>{
+      const extra=said.length?['How it continues: '+said.join(' ')+(finished?'':' …')]:['Showing how it continues…'];
+      if(finished)extra.push(standing(now));
+      screen(extra);note(finished?t+' '+extra.join(' '):t);
+    });
   };
   const mark=(fen,mv,ok)=>{
     draw(fen,{last:[mv.from,mv.to]});
@@ -731,8 +759,8 @@ const theory=initTheory({$,store,explore,info,evalFen,line,play,uci,
   arrows:fn=>{lineNav={step:fn,token}},
   arrow:(u,flip)=>addArrow(u,flip),
   board:(fen,flip,title,lines,buttons,last,tap,arrow)=>{
-    drawBoard(fen,flip,{last,onTap:tap});addArrow(arrow,flip);info(title,lines,buttons);$('evalbar').classList.add('off');
-    return{targets:(sel,targets)=>{drawBoard(fen,flip,{last,onTap:tap,sel,targets});$('evalbar').classList.add('off')}};
+    drawBoard(fen,flip,{last,onTap:tap});addArrow(arrow,flip);info(title,lines,buttons);
+    return{targets:(sel,targets)=>{drawBoard(fen,flip,{last,onTap:tap,sel,targets})}};
   }
 });
 document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>show(b.dataset.v));
