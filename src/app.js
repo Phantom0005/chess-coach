@@ -1,4 +1,6 @@
 import initAI from './aicoach.js';
+import initMore from './more.js';
+import {clocks} from './report.js';
 import initAnalysis from './analysis.js';
 import {teach,idea,problem} from './teach.js';
 import {Chess} from 'chess.js';
@@ -7,8 +9,8 @@ import {balance,walk,findGoal,trade,strengths,motifs,difficulty,mix} from './pay
 const $=id=>document.getElementById(id);
 const store={get(k,d){try{return JSON.parse(localStorage.getItem(k))??d}catch{return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch{}}};
 let games=store.get('games',{}), user=store.get('user','AbberantKage05'), busy=false, stop=false;
-const DEPTH=12;
-const wanted=g=>{const k=$('kind').value;return k==='all'||(k==='600'?String(g.tc||'').split('+')[0]==='600':g.kind===k)};
+let DEPTH=store.get('depth',12);
+const wanted=g=>{const k=$('kind').value;return g.kind==='import'||k==='all'||(k==='600'?String(g.tc||'').split('+')[0]==='600':g.kind===k)};
 /* engine */
 let worker, chain=Promise.resolve();
 const SITE='https://phantom0005.github.io/chess-coach/';
@@ -284,7 +286,7 @@ async function askProfessor(e){
   if(id===asking&&fen===boardFen){$('say').textContent=oops+a;$('q').value=''}
 }
 /* chess.com */
-async function getJSON(u){const r=await fetch(u);if(!r.ok)throw new Error(r.status===404?'Chess.com has no player with that username.':'Chess.com returned error '+r.status+'. Try again in a minute.');return r.json()}
+async function getJSON(u){let r=await fetch(u);for(let i=1;r.status===429&&i<4;i++){$('status').textContent='Chess.com asked us to slow down. Trying again in '+i*3+' seconds…';await new Promise(ok=>setTimeout(ok,i*3000));r=await fetch(u)}if(!r.ok)throw new Error(r.status===404?'Chess.com has no player with that username.':'Chess.com returned error '+r.status+'. Try again in a minute.');return r.json()}
 async function fetchGames(name,count){
   const {archives}=await getJSON(`https://api.chess.com/pub/player/${encodeURIComponent(name.toLowerCase())}/games/archives`);
   let out=[];
@@ -305,7 +307,7 @@ async function analyze(g,name,progress){
   const me=white?g.white:g.black, opp=white?g.black:g.white;
   const rec={id:g.url,time:g.end_time,color:white?'w':'b',opp:opp.username,oppR:opp.rating,
     result:me.result==='win'?'Won':['agreed','repetition','stalemate','insufficient','50move','timevsinsufficient'].includes(me.result)?'Draw':'Lost',
-    kind:g.time_class,tc:g.time_control,players:playersOf(g),tags:[],moves:hist.map(m=>({san:m.san,u:uci(m),fen:m.before,color:m.color})),end:c.fen(),mistakes:[]};
+    kind:g.time_class,tc:g.time_control,players:playersOf(g),tags:[],clk:clocks(g.pgn),moves:hist.map(m=>({san:m.san,u:uci(m),fen:m.before,color:m.color})),end:c.fen(),mistakes:[]};
   const ev=[];
   for(let i=0;i<=hist.length;i++){
     if(stop)return null;
@@ -426,7 +428,7 @@ function moveSound(before,c){
   const took=a.filter(Boolean).length>z.filter(Boolean).length,o=audio.createOscillator(),g=audio.createGain(),t=audio.currentTime;
   o.type='triangle';o.frequency.setValueAtTime(took?190:420,t);o.frequency.exponentialRampToValueAtTime(took?70:160,t+.08);
   g.gain.setValueAtTime(took?.35:.2,t);g.gain.exponentialRampToValueAtTime(.001,t+.11);
-  o.connect(g).connect(audio.destination);o.start(t);o.stop(t+.12);
+  const loud=store.get('volume',1);if(!loud)return;g.gain.setValueAtTime((took?.35:.2)*loud,t);o.connect(g).connect(audio.destination);o.start(t);o.stop(t+.12);
 }
 function drawBoard(fen,flip,opts={}){
   const {sel,targets=[],last=[],onTap}=opts;
@@ -450,9 +452,10 @@ function drawBoard(fen,flip,opts={}){
   }
   slide(c,flip);
   drawMine();
+  more?.onDraw(fen,flip);
   if(!opts.editing)evalBar(fen,flip);else{barFen=null;$('evalbar').classList.add('off')}
 }
-let barFen;
+let barFen,more;
 const barCache=new Map();
 function evalBar(fen,flip){
   const el=$('evalbar');barFen=fen;el.classList.remove('off');el.classList.toggle('flip',flip);
@@ -476,6 +479,8 @@ let view='games',cur=null,queue=[];
 let tab='games',picked='';
 function show(v){
   if(v==='play'){view='play';return}
+  $('stats').hidden=v!=='stats';
+  if(v==='stats'){$('theory').hidden=$('games').hidden=$('mistakes').hidden=true;document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.v===v));tab=view=v;more.stats();return}
   if(v==='analysis'){$('theory').hidden=$('games').hidden=$('mistakes').hidden=true;document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.v===v));tab=v;view='play';cur=null;moveList();analysis.open(boardFen);return}
   view=tab=v;$('theory').hidden=v!=='theory';if(v==='theory'){$('games').hidden=$('mistakes').hidden=true;document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.v===v));theory.menu();return}$('games').hidden=v!=='games';$('mistakes').hidden=v!=='mistakes';
   document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.v===v));refresh()}
@@ -483,12 +488,18 @@ function refresh(){listGames();listMistakes()}
 function row(title,sub,fn,tag){const b=document.createElement('button');b.className='row '+(tag||'')+(title+sub===picked?' picked':'');const a=document.createElement('b'),s=document.createElement('small');a.textContent=title;s.textContent=sub;b.append(a,s);b.onclick=()=>{touched=true;picked=title+sub;fn();refresh();if(innerWidth<760)$('play').scrollIntoView()};return b}
 function listGames(){const el=$('gamelist');el.innerHTML='';
   const find=$('gsearch').value.trim().toLowerCase();
-  for(const g of sorted().filter(g=>!find||`${g.result} ${g.opp} ${g.kind} ${date(g.time)} ${theory.name(g.moves.map(m=>m.san))} ${g.color==='w'?'white':'black'}`.toLowerCase().includes(find)))el.append(row(`${g.result} vs ${g.opp} (${g.oppR})`,`${theory.name(g.moves.map(m=>m.san))||g.kind} · ${date(g.time)} · ${g.color==='w'?'White':'Black'} · ${g.mistakes.length} to review`,()=>review(g,0),g.result.toLowerCase()));
-  if(!el.children.length)el.textContent='No games of this type yet. Press "Analyze my games".'}
-function allMistakes(){const ph=$('phase').value;return sorted().flatMap(g=>g.mistakes.map(m=>({g,m}))).filter(x=>ph==='All'||x.m.phase===ph)}
+  for(const g of sorted().filter(g=>!more||more.matches(g)).filter(g=>!find||`${g.result} ${g.opp} ${g.kind} ${date(g.time)} ${theory.name(g.moves.map(m=>m.san))} ${g.color==='w'?'white':'black'}`.toLowerCase().includes(find)))el.append(row(`${g.result} vs ${g.opp}${g.oppR?` (${g.oppR})`:''}`,`${theory.name(g.moves.map(m=>m.san))||g.kind} · ${date(g.time)} · ${g.color==='w'?'White':'Black'} · ${g.mistakes.length} to review`,()=>review(g,0),g.result.toLowerCase()));
+  if(!el.children.length)el.textContent=sorted().length?'No games match those filters.':'No games of this type yet. Press "Analyze my games".'}
+function allMistakes(){const ph=$('phase').value;return sorted().flatMap(g=>g.mistakes.map(m=>({g,m}))).filter(x=>(ph==='All'||x.m.phase===ph)&&rightColor(x))}
+const rightColor=x=>!$('pcolor').value||x.m.fen.split(' ')[1]===$('pcolor').value;
+const today=()=>new Date().toDateString();
+function countSolved(fen){const d=store.get('daily',{}),list=d.day===today()?d.list:[];if(!list.includes(fen)){list.push(fen);store.set('daily',{day:today(),list})}}
+function goalText(){const goal=store.get('goal',5),d=store.get('daily',{}),n=d.day===today()?d.list.length:0;return goal?` · today ${n}/${goal}${n>=goal?' 🎯':''}`:''}
+// first press: which piece; second: where; third: the arrow
+function hinter(flip){let n=0;return best=>{n=Math.min(3,n+1);const sq=u=>$('board').querySelector(`[data-sq=${u}]`);if(n>=1)sq(best.slice(0,2)).classList.add('hint');if(n===2)sq(best.slice(2,4)).classList.add('hint');if(n===3)addArrow(best,flip);return ['Look at the piece on '+best.slice(0,2)+'.','It wants to go to '+best.slice(2,4)+'.','The arrow shows the move. Play it.'][n-1]}}
 function listMistakes(){const el=$('mistakelist');el.innerHTML='';const all=allMistakes();
   dueLabel();
-  $('score').textContent=all.length?`Solved ${all.filter(x=>x.m.solved).length} of ${all.length} · streak ${store.get('streak',0)} (best ${store.get('best',0)})`:'';
+  $('score').textContent=all.length?`Solved ${all.filter(x=>x.m.solved).length} of ${all.length} · streak ${store.get('streak',0)} (best ${store.get('best',0)})`+goalText():'';
   all.forEach((x,i)=>el.append(row(`${x.m.solved?'✓ ':''}${x.m.label}: move ${x.m.num}, you played ${x.m.san}`,`${date(x.g.time)} vs ${x.g.opp} · ${x.m.phase}`,()=>{queue=all;practice(i)},x.m.solved?'won':'lost')));
   if(!all.length)el.textContent='Nothing here yet.'}
 function info(title,lines,buttons){$('ptitle').textContent=title;const t=$('ptext');t.innerHTML='';for(const l of lines){const p=document.createElement('p');p.textContent=l;t.append(p)}
@@ -566,9 +577,9 @@ function moveList(g,i){
   g.moves.forEach((m,k)=>{
     if(k%2===0){const n=document.createElement('small');n.textContent=k/2+1+'.';list.append(n)}
     const [s,col]=TAGS[g.tags[k]],b=document.createElement('button');b.textContent=m.san+' ';b.title=g.tags[k];
-    const mark=document.createElement('b');mark.className='badge';mark.style.background=col;mark.textContent=s;b.append(mark);
+    const mark=document.createElement('b');mark.className='badge';mark.style.background=col;mark.textContent=s;b.append(mark);if(g.clk?.[k]!==undefined){const t=document.createElement('small');t.className='clk';t.textContent=more.clock(g,k);b.append(t)}
     if(k===i-1)b.className='on';b.onclick=()=>{touched=true;review(g,k+1);if(innerWidth<760)$('board').scrollIntoView()};list.append(b)});
-  el.append(list,sum);
+  el.append(list,sum,more.summary(g,i));
   const on=list.querySelector('.on');if(on)list.scrollTop=on.offsetTop-list.offsetTop-60;
 }
 let lineNav=null;
@@ -603,6 +614,7 @@ function review(g,i){show('play');cur={g,i};lineNav=null;
     [[hints?'💡 Best move: ON':'💡 Best move: OFF',()=>{store.set('bestArrow',!hints);review(g,i)}],['◀ Back',()=>review(g,Math.max(0,i-1))],['Next ▶',()=>review(g,Math.min(g.moves.length,i+1))],
      ['Next mistake',()=>{const n=g.mistakes.find(m=>m.i+1>i);if(n)review(g,n.i+1)}],
      ...(prev&&g.tags&&['Inaccuracy','Mistake','Miss','Blunder'].includes(g.tags[i-1])?[['Show best line',()=>bestLine(g,i)]]:[]),
+     ['🔍 Analysis board',()=>{show('analysis');analysis.analyze(fen,g.color==='b',()=>{show('games');review(g,i)})}],['🤖 Play from here',()=>theory.spar(fen,fen.split(' ')[1],prev?[prev.u.slice(0,2),prev.u.slice(2,4)]:[])],
      ...(mis?[['Retry this',()=>{queue=g.mistakes.map(m=>({g,m}));practice(g.mistakes.indexOf(mis))}]]:[])],prev?[prev.u.slice(0,2),prev.u.slice(2,4)]:[],[],hints?nextBest||null:prev&&g.best&&g.best[i-1]!==prev.u?g.best[i-1]:null,prev&&g.tags?[prev.u.slice(2,4),g.tags[i-1]]:null);
   moveList(g,i); // after the board is drawn, so the professor's note is not overwritten
   // the played move was fine, so the best-move arrow is only a faint suggestion
@@ -613,7 +625,8 @@ function practice(i){show('play');cur=null;lineNav=null;moveList();token++;touch
   const prev=m.i>0?g.moves[m.i-1]:null;
   const title=`Move ${m.num}: find a better move (${g.color==='w'?'White':'Black'})`;
   const base=[`${date(g.time)} vs ${g.opp}. In the game you played ${m.san} (${m.label.toLowerCase()}).`];
-  const buttons=()=>[['Hint',()=>info(title,[...base,'Hint: move the piece on '+m.best.slice(0,2)+'.'],buttons())],['Show answer',()=>reveal('Answer')],['Try again',()=>practice(i)],['🔍 Analysis board',()=>toAnalysis(m.fen,flip,()=>practice(i))],next];
+  const hint=hinter(flip);
+  const buttons=()=>[['Hint',()=>{const t=hint(m.best);$('say').textContent=t}],['Show answer',()=>reveal('Answer')],['Try again',()=>practice(i)],['🔍 Analysis board',()=>toAnalysis(m.fen,flip,()=>practice(i))],next];
   const paint=(fen,extra={})=>drawBoard(fen,flip,{last:prev?[prev.u.slice(0,2),prev.u.slice(2,4)]:[],onTap:tap,...extra});
   function reveal(head){done=true;m.missed=true;schedule(g,m,false);const c=new Chess(m.fen);play(c,m.best);drawBoard(c.fen(),flip,{last:[m.best.slice(0,2),m.best.slice(2,4)]});
     const buttons=[['Try again',()=>practice(i)],['🔍 Analysis board',()=>toAnalysis(m.fen,flip,()=>practice(i))],next];info(head,['Working out why…'],buttons);const at=token;
@@ -628,7 +641,7 @@ function practice(i){show('play');cur=null;lineNav=null;moveList();token++;touch
     let good=u===m.best||c.isCheckmate(),a;
     try{if(!good){a=await evalFen(c.fen(),DEPTH+2);good=m.bestWin-(100-win(a.cp))<5}}catch(e){return info('Error',[e.message],[next])}
     if(!here())return;
-    if(good){m.solved=true;save();listMistakes();schedule(g,m,!m.missed);
+    if(good){m.solved=true;countSolved(m.fen);save();listMistakes();schedule(g,m,!m.missed);
       const head=u===m.best?`✓ ${san} is the best move!`:`✓ ${san} works too!`,why=idea(m.fen,u===m.best?await evalFen(m.fen,DEPTH+2):{pv:[u,...(a?.pv||[])],cp:-(a?.cp??0),mate:0}).join(' ');
       if(!here())return;
       solved({title:head,lines:[why],flip,next:['Next puzzle ▶',next[1]],extra:[['Try again',()=>practice(i)]],
@@ -671,6 +684,7 @@ function solved({title,lines,trail,flip,next,extra=[],decorate=()=>{}}){
     }catch(e){loading=false;if(at===token)$('say').textContent=e.message}
   }
   render();
+  if(store.get('autonext',false))setTimeout(()=>{if(at===token&&!extended&&!playing)next[1]()},1500);
 }
 const standing=cp=>cp>=9000?'You have a forced checkmate.':cp<=-9000?'They have a forced checkmate.':`Position now: ${cp>=0?'+':'−'}${Math.abs(cp/100).toFixed(1)} for you, ${cp>=300?'you are winning':cp>=150?'you are clearly better':cp>=50?'you are a bit better':cp>-50?'about even':cp>-150?'they are a bit better':'they are clearly better'}.`;
 // free practice: a random spot where you missed something worth having, played out until you get it
@@ -733,7 +747,7 @@ async function freePractice(review){
   // every position you've been shown is remembered, so new ones come first
   const seen=store.get('seenPos',{}),done=store.get('reviews',{}),when=x=>seen[x.m.fen]||(done[posKey(x.g,x.m)]?1:0);
   const collect=()=>{const mineList=sorted().flatMap(g=>g.mistakes.map(m=>({g,m}))),others=[...sorted().flatMap(g=>theirs(g).map(m=>({g,m}))),...strangerPool()];
-    return src==='mine'?mineList:src==='others'?others:[...mineList,...others]};
+    return (src==='mine'?mineList:src==='others'?others:[...mineList,...others]).filter(rightColor)};
   let all=reviewing?due():collect();
   if(!reviewing&&src!=='mine'&&Object.keys(games).length){
     const left=all.filter(x=>x.m.theirs&&!when(x)).length;
@@ -789,6 +803,7 @@ function solve(g,m,goal,first){
     return `${trade(m.fen,fen,side)}${net>0?` That is ${net} point${net>1?'s':''} of material gained.`:''}${why.length?' Also, '+why.join(', and ')+'.':''} The engine now says ${edge(cp)}${cp>=300?', which is winning':cp>=150?', clearly better':cp>=50?', a bit better':cp>-50?', about even':', still worse, but better than what happened in the game'}.`;
   };
   const over=(trail,history,cp,head)=>{
+    countSolved(m.fen);
     schedule(g,m,!goal.dirty);
     if(!goal.dirty&&!goal.counted){goal.counted=true;const n=store.get('streak',0)+1;store.set('streak',n);store.set('best',Math.max(n,store.get('best',0)));listMistakes()}
     const fen=trail[trail.length-1].fen,t=reward(fen,cp);
@@ -824,7 +839,8 @@ function solve(g,m,goal,first){
     const head=found?'Keep going. You have not collected the reward yet.':`${versus(g)} · ${date(g.time)}. You are ${who}. ${g.stranger||m.theirs?'They':'In the game you'} played ${m.san}${g.stranger||m.theirs?' here':''}.`;
     const paint=(extra={})=>draw(fen,{last,onTap:tap,...extra});
     const mineAt=token,look=()=>best||evalFen(fen,DEPTH+2);
-    const buttons=[['Hint',async()=>{const r=await look();if(mineAt===token)note('Look at the piece on '+r.pv[0].slice(0,2)+'.')}],
+    const hint=hinter(flip);
+    const buttons=[['Hint',async()=>{const r=await look();if(mineAt===token)note(hint(r.pv[0]))}],
       ['Show me this move',async()=>{spoil();const r=await look();if(mineAt!==token)return;addArrow(r.pv[0],flip);note(idea(fen,r).join(' ')+' Play it to continue.')}],
       ['Watch the whole idea',demo],['🔍 Analysis board',()=>toAnalysis(fen,flip,()=>step(fen,found,last,history,best,trail))],['Next position',nextPuzzle],seeGame(g,m)];
     const open=()=>{lineNav=null;paint();info(title,['Goal: '+goal.text,head,...history],buttons);label()};
@@ -916,13 +932,13 @@ $('go').onclick=async()=>{
   busy=true;stop=false;$('go').textContent='Stop';
   try{
     const name=$('user').value.trim();if(!name)throw new Error('Type your chess.com username.');
-    if(name.toLowerCase()!==user.toLowerCase()){games={};save()}
+    if(name.toLowerCase()!==user.toLowerCase()){games=Object.fromEntries(Object.entries(games).filter(([,g])=>g.kind==='import'));save()}
     user=name;store.set('user',name);
     $('status').textContent='Getting your games from chess.com…';
     const list=await fetchGames(name,+$('count').value);
     if(!list.length)throw new Error('No games of that type found.');
     let n=0;
-    for(const g of list){n++;if(games[g.url]?.v===3){games[g.url].tc=g.time_control;games[g.url].players=playersOf(g);save();continue}
+    for(const g of list){n++;if(games[g.url]?.v===3){games[g.url].tc=g.time_control;games[g.url].players=playersOf(g);games[g.url].clk=clocks(g.pgn);save();continue}
       const r=await analyze(g,name,(i,t)=>($('progress').hidden=false,$('progress').value=(n-1+i/t)/list.length,$('status').textContent=`Analyzing game ${n} of ${list.length} (move ${Math.ceil(i/2)} of ${Math.ceil(t/2)})…`));
       if(!r)break;for(const x of r.mistakes)x.solved=!!games[g.url]?.mistakes.find(o=>o.i===x.i)?.solved;games[g.url]=r;save();refresh();if(!touched&&sorted()[0])review(sorted()[0],0)}
     $('status').textContent=stop?'Stopped. Finished games are saved.':'Done. Open "Practice" to retry your mistakes.';
@@ -946,7 +962,43 @@ const theory=initTheory({$,store,explore,info,evalFen,line,play,uci,
 const analysis=initAnalysis({$,info,evalFen,line,play,uci,pieceSVG,token:{bump:()=>++token,now:()=>token},arrows:(fn,jump)=>{lineNav={step:fn,jump,token}},flipped:()=>false,
   board:(fen,flip,title,lines,buttons,last,tap,arrow,editing)=>{show('play');cur=null;drawBoard(fen,flip,{last,onTap:tap,editing});addArrow(arrow,flip);info(title,lines,buttons);
     return{targets:(sel,targets)=>drawBoard(fen,flip,{last,onTap:tap,sel,targets,editing})}}});
+async function history(name,months,progress){
+  const {archives}=await getJSON(`https://api.chess.com/pub/player/${encodeURIComponent(name.toLowerCase())}/games/archives`);
+  const list=archives.slice(-months),out=[];
+  for(let k=0;k<list.length;k++){progress(`Getting month ${k+1} of ${list.length}…`);const d=await getJSON(list[k]);out.push(...d.games.filter(g=>g.rules==='chess'))}
+  if(!out.length)throw new Error('No games found in that period.');
+  return out;
+}
+// games pasted or loaded from a file are analyzed like the others and kept in the list
+async function importGames(texts,side){
+  const status=t=>$('status').textContent=t;
+  if(busy)return status('Still analyzing. Try again when that finishes.');
+  busy=true;stop=false;$('go').textContent='Stop';
+  let done=0,bad=0,first=null;
+  for(let n=0;n<texts.length&&!stop;n++){
+    const text=texts[n],head=k=>text.match(new RegExp(`\\[${k} "([^"]*)"`))?.[1]||'';
+    const white=head('White')||'White',black=head('Black')||'Black',res=head('Result');
+    const mine=side==='auto'?(black.toLowerCase()===user.toLowerCase()?'b':'w'):side;
+    const result=c=>res==='1/2-1/2'?'agreed':res===(c==='w'?'1-0':'0-1')?'win':'lost';
+    let hash=0;for(const ch of text)hash=(hash*31+ch.charCodeAt(0))|0;
+    const date=Date.parse(head('Date').replace(/\./g,'-'));
+    const g={url:'pgn:'+hash,pgn:text,rules:'chess',time_class:'import',time_control:head('TimeControl'),end_time:Math.floor((date||Date.now())/1000),
+      white:{username:white,rating:+head('WhiteElo')||0,result:result('w')},black:{username:black,rating:+head('BlackElo')||0,result:result('b')}};
+    try{
+      if(!games[g.url]||games[g.url].color!==mine){
+        const rec=await analyze(g,mine==='w'?white:black,(i,t)=>{$('progress').hidden=false;$('progress').value=(n+i/t)/texts.length;status(`Analyzing import ${n+1} of ${texts.length}…`)});
+        if(!rec)break;if(!rec.moves.length)throw 0;games[g.url]=rec;save();
+      }
+      done++;first||=games[g.url];
+    }catch{bad++}
+  }
+  busy=false;stop=false;$('progress').hidden=true;$('go').textContent='Analyze my games';
+  status(`Imported ${done} game${done===1?'':'s'}.${bad?` ${bad} could not be read.`:''}`);
+  show('games');if(first){touched=true;review(first,0)}
+}
+more=initMore({$,store,sorted,refresh,review,show,flash:(b,t)=>flash(b,t),history,importGames,cur:()=>cur,sideLine:()=>!!lineNav&&lineNav.token===token,setDepth:d=>{DEPTH=d;barCache.clear()}});
 document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>show(b.dataset.v));
+$('pcolor').onchange=listMistakes;
 $('phase').onchange=listMistakes;
 let ratingId=0,ratingTimer;
 async function showRating(){
@@ -989,7 +1041,7 @@ $('ask').onsubmit=askProfessor;
 show('games');welcome();showRating();auto();
 
 // progress lives in this browser only, so let it be saved to a file and brought back
-const KEEP=['games','user','kind','count','seen','elo','theory','muted','streak','best','reviews','seenPos','strangers','src','bestArrow'];
+const KEEP=['games','user','kind','count','seen','elo','theory','muted','streak','best','reviews','seenPos','strangers','src','bestArrow','theme','coords','evalbar','depth','volume','goal','autonext','marks','notes','daily'];
 $('bhelp').onclick=()=>{$('help').hidden=!$('help').hidden;if(!$('help').hidden)$('help').scrollIntoView({block:'nearest'})};
 $('bsave').onclick=()=>{const data={};for(const k of KEEP){const v=store.get(k,null);if(v!==null)data[k]=v}
   const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify({app:'chess-coach',data})],{type:'application/json'}));a.download='chess-coach-backup.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)};
