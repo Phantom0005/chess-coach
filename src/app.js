@@ -575,7 +575,7 @@ function review(g,i){show('play');cur={g,i};lineNav=null;
   // the played move was fine, so the best-move arrow is only a faint suggestion
   if(prev&&g.tags&&!['Inaccuracy','Mistake','Miss','Blunder'].includes(g.tags[i-1]))$('board').querySelector('.arrow')?.classList.add('faint');
 }
-function practice(i){show('play');cur=null;lineNav=null;moveList();token++;touched=true;const {g,m}=queue[i];const flip=g.color==='b';let sel=null,done=false;
+function practice(i){show('play');cur=null;lineNav=null;moveList();token++;touched=true;const {g,m}=queue[i];{const log=store.get('seenPos',{});log[m.fen]=Date.now();store.set('seenPos',log)}const flip=g.color==='b';let sel=null,done=false;
   const next=['Next puzzle ▶',()=>practice((i+1)%queue.length)];
   const prev=m.i>0?g.moves[m.i-1]:null;
   const title=`Move ${m.num}: find a better move (${g.color==='w'?'White':'Black'})`;
@@ -691,7 +691,7 @@ function dueLabel(){
 const nextPuzzle=()=>reviewing&&due().length?freePractice(true):freePractice();
 async function freePractice(review){
   reviewing=review===true;
-  const src=$('src').value,newOnly=$('newonly').checked;
+  const src=$('src').value;
   // every position you've been shown is remembered, so new ones come first
   const seen=store.get('seenPos',{}),done=store.get('reviews',{}),when=x=>seen[x.m.fen]||(done[posKey(x.g,x.m)]?1:0);
   const collect=()=>{const mineList=sorted().flatMap(g=>g.mistakes.map(m=>({g,m}))),others=[...sorted().flatMap(g=>theirs(g).map(m=>({g,m}))),...strangerPool()];
@@ -707,15 +707,15 @@ async function freePractice(review){
       await fetching;if(wait!==token)return;all=collect();
     }
   }
-  if(!reviewing&&newOnly)all=all.filter(x=>!when(x));
-  if(!all.length){const why=!Object.keys(games).length?'Press "Analyze my games" first, so I have positions to give you.':newOnly?'You have seen every position in this filter. Untick "New only" to replay old ones.':'No positions in this filter yet.';$('say').textContent=why;show('play');return info('Free practice',[why],[])}
+  // free practice never gives the same position twice; Review is the place for old ones
+  if(!reviewing)all=all.filter(x=>!when(x));
+  if(!all.length){const why=!Object.keys(games).length?'Press "Analyze my games" first, so I have positions to give you.':'You have done every position in this filter. Play more games and press "Analyze my games", or pick another filter. Old ones come back under Review.';$('say').textContent=why;show('play');return info('Free practice',[why],[])}
   show('play');cur=null;lineNav=null;touched=true;moveList();
   const mine=++token;
   info('Free practice',['Finding you a position with something to win…'],[]);
-  // never seen first (in random order), otherwise the ones seen longest ago
+  // random order, positions with a real chance for you first
   const shuffle=a=>a.map(x=>[Math.random(),x]).sort((p,q)=>p[0]-q[0]).map(p=>p[1]);
-  const fresh=shuffle(all.filter(x=>!when(x))).sort((x,y)=>(y.m.bestWin>=58)-(x.m.bestWin>=58));
-  const pool=reviewing?shuffle(all):fresh.length?fresh:[...all].sort((x,y)=>when(x)-when(y)).slice(0,Math.max(1,Math.ceil(all.length/2)));
+  const pool=shuffle(all).sort((x,y)=>(y.m.bestWin>=58)-(x.m.bestWin>=58));
   let pick,goal,r,level;
   // choose which difficulty to aim for, based on your rating
   const elo=store.get('elo',1200),odds=mix(elo);
@@ -822,8 +822,8 @@ function solve(g,m,goal,first){
         const why=['✓ Correct: '+mv.san,because+plan,'Goal: '+goal.text];
         const show=buttons=>{info(title,why,buttons);verdict('yes');label();note('Correct! '+because+plan)};
         show([]);
-        // wait so the reason can be read
-        await new Promise(ok=>{show([['Continue ▶',ok]])});if(at!==token)return;
+        // a short beat to see the tick, then the computer replies (the reason stays in the list)
+        await new Promise(ok=>setTimeout(ok,1200));if(at!==token)return;
         const done=found+1,hist=[...history,`✓ ${done}. ${because}`];
         if(!found){m.solved=true;save();listMistakes()}
         const mineTrail=[...trail,{fen:after.fen(),last:[mv.from,mv.to],san:mv.san}];
@@ -846,7 +846,7 @@ function solve(g,m,goal,first){
   };
   step(m.fen,0,prev?[prev.u.slice(0,2),prev.u.slice(2,4)]:[],[],first);
 }
-$('free').onclick=()=>freePractice();$('src').value=store.get('src','mix');$('newonly').checked=store.get('newonly',false);$('src').onchange=()=>store.set('src',$('src').value);$('newonly').onchange=()=>store.set('newonly',$('newonly').checked);$('due').onclick=()=>freePractice(true);dueLabel();
+$('free').onclick=()=>freePractice();$('src').value=store.get('src','mix');$('src').onchange=()=>store.set('src',$('src').value);$('due').onclick=()=>freePractice(true);dueLabel();
 // buttons under the board
 const jumpTo=i=>{if(lineNav?.token===token&&lineNav.jump)return lineNav.jump(i===0);if(cur){touched=true;review(cur.g,Math.max(0,Math.min(cur.g.moves.length,i)))}};
 $('tfirst').onclick=()=>jumpTo(0);$('tlast').onclick=()=>jumpTo(1e4);
