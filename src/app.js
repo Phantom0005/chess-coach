@@ -1,3 +1,4 @@
+import {teach,idea,problem} from './teach.js';
 import {Chess} from 'chess.js';
 import {initTheory} from './theory.js';
 import {balance,walk,findGoal,trade,strengths,motifs,difficulty,mix} from './payoff.js';
@@ -566,7 +567,7 @@ async function bestLine(g,i){
 }
 function review(g,i){show('play');cur={g,i};lineNav=null;
   const fen=i<g.moves.length?g.moves[i].fen:g.end,prev=g.moves[i-1],mis=g.mistakes.find(m=>m.i===i-1);
-  explore(fen,g.color==='b',`vs ${g.opp}, ${date(g.time)}`,[prev?`${Math.ceil(i/2)}${prev.color==='w'?'.':'...'} ${prev.san}${g.tags?' ('+g.tags[i-1]+')':''}`:'Start of the game',...(mis?mis.why:[])],
+  explore(fen,g.color==='b',`vs ${g.opp}, ${date(g.time)}`,[prev?`${Math.ceil(i/2)}${prev.color==='w'?'.':'...'} ${prev.san}${g.tags?' ('+g.tags[i-1]+')':''}`:'Start of the game',],
     [['◀ Back',()=>review(g,Math.max(0,i-1))],['Next ▶',()=>review(g,Math.min(g.moves.length,i+1))],
      ['Next mistake',()=>{const n=g.mistakes.find(m=>m.i+1>i);if(n)review(g,n.i+1)}],
      ...(prev&&g.tags&&['Inaccuracy','Mistake','Miss','Blunder'].includes(g.tags[i-1])?[['Show best line',()=>bestLine(g,i)]]:[]),
@@ -583,7 +584,9 @@ function practice(i){show('play');cur=null;lineNav=null;moveList();token++;touch
   const buttons=()=>[['Hint',()=>info(title,[...base,'Hint: move the piece on '+m.best.slice(0,2)+'.'],buttons())],['Show answer',()=>reveal('Answer')],['Try again',()=>practice(i)],next];
   const paint=(fen,extra={})=>drawBoard(fen,flip,{last:prev?[prev.u.slice(0,2),prev.u.slice(2,4)]:[],onTap:tap,...extra});
   function reveal(head){done=true;m.missed=true;schedule(g,m,false);const c=new Chess(m.fen);play(c,m.best);drawBoard(c.fen(),flip,{last:[m.best.slice(0,2),m.best.slice(2,4)]});
-    info(head,m.why,[['Try again',()=>practice(i)],next])}
+    const buttons=[['Try again',()=>practice(i)],next];info(head,['Working out why…'],buttons);const at=token;
+    (async()=>{const b=await evalFen(m.fen,DEPTH+2),d=new Chess(m.fen);play(d,m.played);const a=d.isGameOver()?null:await evalFen(d.fen(),DEPTH+2);if(at!==token)return;
+      const t=teach(m.fen,b,m.played,a);info(head,t,buttons);$('say').textContent=t.join(' ')})().catch(()=>at===token&&info(head,m.why,buttons))}
   async function tap(sq){if(done)return;const c=new Chess(m.fen),p=c.get(sq);
     if(p&&p.color===c.turn()){sel=sq;return paint(m.fen,{sel,targets:c.moves({square:sq,verbose:true}).map(x=>x.to)})}
     if(!sel)return;const legal=c.moves({square:sel,verbose:true}).filter(x=>x.to===sq);if(!legal.length)return;
@@ -594,12 +597,13 @@ function practice(i){show('play');cur=null;lineNav=null;moveList();token++;touch
     try{if(!good){a=await evalFen(c.fen(),DEPTH+2);good=m.bestWin-(100-win(a.cp))<5}}catch(e){return info('Error',[e.message],[next])}
     if(!here())return;
     if(good){m.solved=true;save();listMistakes();schedule(g,m,!m.missed);
-      const head=u===m.best?`✓ ${san} is the best move!`:`✓ ${san} works too!`,why=`${san} ${motifs(m.fen,u).map(x=>x.text).join(', and ')}.`;
+      const head=u===m.best?`✓ ${san} is the best move!`:`✓ ${san} works too!`,why=idea(m.fen,u===m.best?await evalFen(m.fen,DEPTH+2):{pv:[u,...(a?.pv||[])],cp:-(a?.cp??0),mate:0}).join(' ');
+      if(!here())return;
       solved({title:head,lines:[why],flip,next:['Next puzzle ▶',next[1]],extra:[['Try again',()=>practice(i)]],
         trail:[{fen:m.fen,last:prev?[prev.u.slice(0,2),prev.u.slice(2,4)]:[]},{fen:c.fen(),last:[mv.from,mv.to],san}]});
       $('say').textContent=why;
     }
-    else{m.missed=true;schedule(g,m,false);paint(m.fen);addArrow(m.best,flip);const r=a.pv.length?line(c.fen(),a.pv,4).join(' '):'';info(`✗ ${san} isn't strong enough`,[r?'Your opponent can answer: '+r:'This throws away the advantage.'],buttons());lineNav={step:d=>{if(d<0)practice(i)},token}}}
+    else{m.missed=true;schedule(g,m,false);paint(m.fen);addArrow(m.best,flip);info(`✗ ${san} isn't strong enough`,[problem(m.fen,u,a),'The arrow shows the better move. Press Show answer to hear why.'],buttons());$('say').textContent=problem(m.fen,u,a);lineNav={step:d=>{if(d<0)practice(i)},token}}}
   paint(m.fen);info(title,base,buttons())}
 // after a solved puzzle: step through it with the arrows (never back past its start), or watch the best continuation
 function solved({title,lines,trail,flip,next,extra=[],decorate=()=>{}}){
@@ -787,7 +791,7 @@ function solve(g,m,goal,first){
     const paint=(extra={})=>draw(fen,{last,onTap:tap,...extra});
     const mineAt=token,look=()=>best||evalFen(fen,DEPTH+2);
     const buttons=[['Hint',async()=>{const r=await look();if(mineAt===token)note('Look at the piece on '+r.pv[0].slice(0,2)+'.')}],
-      ['Show me this move',async()=>{spoil();const r=await look();if(mineAt!==token)return;addArrow(r.pv[0],flip);note('Best is '+line(fen,r.pv,1)[0]+'. Play it to continue.')}],
+      ['Show me this move',async()=>{spoil();const r=await look();if(mineAt!==token)return;addArrow(r.pv[0],flip);note(idea(fen,r).join(' ')+' Play it to continue.')}],
       ['Watch the whole idea',demo],['Next position',nextPuzzle],seeGame(g,m)];
     const open=()=>{lineNav=null;paint();info(title,['Goal: '+goal.text,head,...history],buttons);label()};
     async function tap(sq){
@@ -806,18 +810,15 @@ function solve(g,m,goal,first){
         const good=mate||uci(mv)===r.pv[0]||(win(r.cp)-win(cp)<5&&r.cp-cp<120&&(goal.type!=='mate'||a.mate<0));
         if(!good){
           // show the move, what punishes it and why, without giving the answer away
-          const why=explain(fen,uci(mv),r,a).filter(x=>!/^(Better was|Best line|After your move)/.test(x)).map(x=>x.replace(/, starting with [^.]*\./,'.'));
-          const reply=line(after.fen(),a.pv,4);
-          if(reply.length>1)why.push('How it goes: '+[mv.san,...reply].join(' ')+'.');
-          if(goal.type==='material')why.push('It lets the chance to win material slip.');
-          why.push(`Your score drops from ${edge(r.cp)} to ${edge(cp)}.`);
+          const why=[problem(fen,uci(mv),a)];
+          if(goal.type==='material')why.push('And it lets your chance to win material slip.');
+          why.push(`The score goes from ${edge(r.cp)} to ${edge(cp)}.`);
           mark(after.fen(),mv,false);spoil();
           if(a.pv[0])addArrow(a.pv[0],flip);
           info(title,['✗ Wrong move: '+mv.san,...why,'Goal: '+goal.text],[['↻ Try again',open],...buttons]);
           verdict('no');label();lineNav={step:d=>{if(d<0)open()},token};note(`Not ${mv.san}. ${why.join(' ')}`);return;
         }
-        const because=`${mv.san} ${motifs(fen,uci(mv)).map(x=>x.text).join(', and ')}.`;
-        const plan=a.pv.length>1?` The idea: ${line(fen,[uci(mv),...a.pv],5).join(' ')}.`:'';
+        const because=idea(fen,{pv:[uci(mv),...a.pv],cp,mate:a.mate<0?-a.mate:0}).join(' '),plan='';
         mark(after.fen(),mv,true);
         const why=['✓ Correct: '+mv.san,because+plan,'Goal: '+goal.text];
         const show=buttons=>{info(title,why,buttons);verdict('yes');label();note('Correct! '+because+plan)};
@@ -862,6 +863,10 @@ $('gsearch').oninput=listGames;
 document.addEventListener('keydown',e=>{
   if(e.ctrlKey||e.altKey||e.metaKey||/INPUT|SELECT|TEXTAREA|BUTTON/.test(e.target.tagName))return;
   if(e.key==='f')return flipBoard();
+  const press=re=>[...$('pbtns').children].find(b=>re.test(b.textContent))?.click();
+  if(e.key==='n')return press(/Next puzzle|Next position/);
+  if(e.key==='r')return press(/Try again|Do it again|Retry/);
+  if(e.key==='h')return press(/^Hint$/);
   if(e.key===' '||e.key==='Enter'){const b=[...$('pbtns').children].find(b=>/Next puzzle|Next position|Continue|Next ▶/.test(b.textContent));if(b){e.preventDefault();b.click()}}
 });
 // so Space works right after clicking a button
