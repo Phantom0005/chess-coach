@@ -564,6 +564,56 @@ function practice(i){show('play');cur=null;lineNav=null;moveList();token++;touch
     if(good){m.solved=true;save();listMistakes();info(u===m.best?`✓ ${san} is the best move!`:`✓ ${san} works too!`,m.why.filter(x=>x.startsWith('Best line')||x.startsWith('Better was')),[['Try again',()=>practice(i)],next])}
     else{paint(m.fen);addArrow(m.best,flip);const r=a.pv.length?line(c.fen(),a.pv,4).join(' '):'';info(`✗ ${san} isn't strong enough`,[r?'Your opponent can answer: '+r:'This throws away the advantage.'],buttons())}}
   paint(m.fen);info(title,base,buttons())}
+// free practice: a random spot where you could have done better, then keep finding the best moves as the computer answers
+let lastFree=null;
+function freePractice(){
+  const all=sorted().flatMap(g=>g.mistakes.map(m=>({g,m})));
+  if(!all.length)return void($('say').textContent='Press "Analyze my games" first, so I have positions to give you.');
+  const fresh=all.filter(x=>!x.m.solved&&x.m!==lastFree),pool=fresh.length?fresh:all;
+  const {g,m}=pool[Math.floor(Math.random()*pool.length)];lastFree=m;
+  show('play');cur=null;lineNav=null;touched=true;moveList();
+  const side=m.fen.split(' ')[1],flip=side==='b',NEED=3;
+  const prev=m.i>0?g.moves[m.i-1]:null;
+  const step=(fen,found,last,history)=>{
+    const mine=++token,c=new Chess(fen);let sel=null;
+    const title=`Free practice: move ${found+1} of ${NEED}`;
+    const head=`${date(g.time)} vs ${g.opp}. ${found?'Keep going. Find the next best move.':`You are ${side==='w'?'White':'Black'}. In the game you played ${m.san}. Find something better.`}`;
+    const paint=(extra={})=>{drawBoard(fen,flip,{last,onTap:tap,...extra});$('evalbar').classList.add('off')};
+    const note=t=>{$('say').textContent=t};
+    const best=()=>evalFen(fen,DEPTH+2);
+    const buttons=[['Hint',async()=>{const r=await best();if(mine===token)note('Look at the piece on '+r.pv[0].slice(0,2)+'.')}],
+      ['Show me',async()=>{const r=await best();if(mine!==token)return;addArrow(r.pv[0],flip);note('Best was '+line(fen,r.pv,1)[0]+'. Play it to continue.')}],
+      ['Next position',freePractice],['See the game',()=>review(g,m.i+1)]];
+    const open=(msg)=>{paint();info(title,[msg,...history],buttons)};
+    async function tap(sq){
+      const p=c.get(sq);
+      if(p&&p.color===c.turn()){sel=sq;return paint({sel,targets:c.moves({square:sq,verbose:true}).map(x=>x.to)})}
+      if(!sel)return;const mv=c.moves({square:sel,verbose:true}).find(x=>x.to===sq);if(!mv)return;sel=null;
+      const after=new Chess(fen);play(after,uci(mv));
+      drawBoard(after.fen(),flip,{last:[mv.from,mv.to]});$('evalbar').classList.add('off');info(title,['Checking '+mv.san+'…'],[['Next position',freePractice]]);
+      const at=token;
+      try{
+        const r=await best();let good=uci(mv)===r.pv[0]||after.isCheckmate(),a;
+        if(!good){a=await evalFen(after.fen(),DEPTH+2);good=win(r.cp)-(100-win(a.cp))<5}
+        if(at!==token)return;
+        if(!good){open(head);const reply=line(after.fen(),a.pv,3);return note(`${mv.san} isn't strong enough.${reply.length?' The answer would be '+reply.join(' ')+'.':''} Try again.`)}
+        const done=found+1,hist=[...history,`✓ ${mv.san}`];
+        if(!found){m.solved=true;save();listMistakes()}
+        const finish=(f,l,text)=>{drawBoard(f,flip,{last:l});info('Free practice: solved',[...hist,text],[['Next position',freePractice],['See the game',()=>review(g,m.i+1)]]);note('Nicely done! '+text)};
+        if(done>=NEED||after.isGameOver())return finish(after.fen(),[mv.from,mv.to],after.isCheckmate()?'Checkmate!':'You followed the best line.');
+        note('Correct! Watch my reply…');
+        const reply=a?.pv.length?a:await evalFen(after.fen(),DEPTH+2);
+        await new Promise(ok=>setTimeout(ok,500));if(at!==token)return;
+        const om=play(after,reply.pv[0]);
+        if(after.isGameOver())return finish(after.fen(),[om.from,om.to],'The game would end there.');
+        step(after.fen(),done,[om.from,om.to],[...hist,`Computer played ${om.san}`]);
+      }catch(e){if(at===token){open(head);note(e.message)}}
+    }
+    open(head);note(found?'Your move again.':'Find the best move.');
+  };
+  step(m.fen,0,prev?[prev.u.slice(0,2),prev.u.slice(2,4)]:[],[]);
+}
+$('free').onclick=freePractice;
 // replace the misspelled name saved by earlier versions, and drop that account's games
 if(user.toLowerCase()==='aberrantkage05'){user='AbberantKage05';games={};store.set('user',user);store.set('games',games)}
 $('user').value=user;
