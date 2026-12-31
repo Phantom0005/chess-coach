@@ -1,6 +1,6 @@
 import {Chess} from 'chess.js';
 import {initTheory} from './theory.js';
-import {balance,walk,findGoal,trade,strengths} from './payoff.js';
+import {balance,walk,findGoal,trade,strengths,motifs,difficulty,mix} from './payoff.js';
 const $=id=>document.getElementById(id);
 const store={get(k,d){try{return JSON.parse(localStorage.getItem(k))??d}catch{return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch{}}};
 let games=store.get('games',{}), user=store.get('user','AbberantKage05'), busy=false, stop=false;
@@ -577,15 +577,23 @@ async function freePractice(){
   // unsolved first, then in random order
   const shuffle=a=>a.map(x=>[Math.random(),x]).sort((p,q)=>p[0]-q[0]).map(p=>p[1]);
   const pool=shuffle(all).filter(x=>x.m!==lastFree||all.length===1).sort((x,y)=>(x.m.solved-y.m.solved)||((y.m.bestWin>=58)-(x.m.bestWin>=58)));
-  let pick,goal,r;
+  let pick,goal,r,level;
+  // choose which difficulty to aim for, based on your rating
+  const elo=store.get('elo',1200),odds=mix(elo);
+  let roll=Math.random();const want=Object.keys(odds).find(k=>(roll-=odds[k])<0)||'moderate';
+  const rank={easy:0,moderate:1,hard:2};
   try{
-    for(const x of pool.slice(0,10)){
+    let close=9;
+    for(const x of pool.slice(0,12)){
       const e=await evalFen(x.m.fen,DEPTH+2);if(mine!==token)return;
-      const g=findGoal(x.m.fen,e);
-      if(g){pick=x;goal=g;r=e;break}
+      const g=findGoal(x.m.fen,e);if(!g)continue;
+      const l=difficulty(x.m.fen,e.pv[0],g,elo),off=Math.abs(rank[l]-rank[want]);
+      if(off<close){close=off;pick=x;goal=g;r=e;level=l}
+      if(!off)break;
     }
-    if(!pick){pick=pool[0];r=await evalFen(pick.m.fen,DEPTH+2);if(mine!==token)return;goal={type:'defend',moves:2,text:'Stay out of trouble. There is nothing to win here, only a better move than yours.'}}
+    if(!pick){pick=pool[0];r=await evalFen(pick.m.fen,DEPTH+2);if(mine!==token)return;goal={type:'defend',moves:2,text:'Stay out of trouble. There is nothing to win here, only a better move than yours.'};level='hard'}
   }catch(e){return info('Free practice',[e.message],[['Try another',freePractice]])}
+  goal.level=level;
   lastFree=pick.m;solve(pick.g,pick.m,goal,r);
 }
 function solve(g,m,goal,first){
@@ -593,6 +601,7 @@ function solve(g,m,goal,first){
   const prev=m.i>0?g.moves[m.i-1]:null,who=side==='w'?'White':'Black';
   const note=t=>{$('say').textContent=t};
   const draw=(fen,extra)=>{drawBoard(fen,flip,extra);$('evalbar').classList.add('off')};
+  const label=()=>{const d=document.createElement('p');d.className='level '+goal.level;d.textContent={easy:'Easy',moderate:'Moderate',hard:'Hard'}[goal.level];$('ptext').prepend(d)};
   const edge=cp=>cp>=9000?'a forced checkmate':`${cp>=0?'+':'−'}${Math.abs(cp/100).toFixed(1)} for you`;
   // what you have to show for it, in words
   const reward=(fen,cp)=>{
@@ -603,7 +612,7 @@ function solve(g,m,goal,first){
   const over=(fen,last,history,cp,head)=>{
     const t=reward(fen,cp);draw(fen,{last});
     info(head,['Goal: '+goal.text,...history,t],[['Next position',freePractice],['↻ Do it again',()=>solve(g,m,goal,first)],['Keep playing vs computer',()=>theory.spar(fen,side,last)],['See the game',()=>review(g,m.i+1)]]);
-    note(t);
+    label();note(t);
   };
   const mark=(fen,mv,ok)=>{
     draw(fen,{last:[mv.from,mv.to]});
@@ -633,7 +642,7 @@ function solve(g,m,goal,first){
     const buttons=[['Hint',async()=>{const r=await look();if(mineAt===token)note('Look at the piece on '+r.pv[0].slice(0,2)+'.')}],
       ['Show me this move',async()=>{const r=await look();if(mineAt!==token)return;addArrow(r.pv[0],flip);note('Best is '+line(fen,r.pv,1)[0]+'. Play it to continue.')}],
       ['Watch the whole idea',demo],['Next position',freePractice],['See the game',()=>review(g,m.i+1)]];
-    const open=()=>{paint();info(title,['Goal: '+goal.text,head,...history],buttons)};
+    const open=()=>{paint();info(title,['Goal: '+goal.text,head,...history],buttons);label()};
     async function tap(sq){
       const p=c.get(sq);
       if(p&&p.color===c.turn()){sel=sq;return paint({sel,targets:c.moves({square:sq,verbose:true}).map(x=>x.to)})}
@@ -658,11 +667,17 @@ function solve(g,m,goal,first){
           mark(after.fen(),mv,false);
           if(a.pv[0])addArrow(a.pv[0],flip);
           info(title,['✗ Wrong move: '+mv.san,...why,'Goal: '+goal.text],[['↻ Try again',open],...buttons]);
-          verdict('no');note(`Not ${mv.san}. ${why.join(' ')}`);return;
+          verdict('no');label();note(`Not ${mv.san}. ${why.join(' ')}`);return;
         }
-        mark(after.fen(),mv,true);info(title,['✓ Correct: '+mv.san,'Goal: '+goal.text],[]);verdict('yes');note('Correct!');
-        await new Promise(ok=>setTimeout(ok,900));if(at!==token)return;
-        const done=found+1,hist=[...history,`✓ ${done}. ${mv.san}`];
+        const because=`${mv.san} ${motifs(fen,uci(mv)).map(x=>x.text).join(', and ')}.`;
+        const plan=a.pv.length>1?` The idea: ${line(fen,[uci(mv),...a.pv],5).join(' ')}.`:'';
+        mark(after.fen(),mv,true);
+        const why=['✓ Correct: '+mv.san,because+plan,'Goal: '+goal.text];
+        const show=buttons=>{info(title,why,buttons);verdict('yes');label();note('Correct! '+because+plan)};
+        show([]);
+        // wait so the reason can be read
+        await new Promise(ok=>{show([['Continue ▶',ok]])});if(at!==token)return;
+        const done=found+1,hist=[...history,`✓ ${done}. ${because}`];
         if(!found){m.solved=true;save();listMistakes()}
         const end=(f,l,v,h)=>over(f,l,h,v,'Free practice: you got it');
         if(after.isGameOver())return end(after.fen(),[mv.from,mv.to],cp,hist);
@@ -731,7 +746,7 @@ async function showRating(){
     const [who,stats]=await Promise.all([getJSON(base),getJSON(base+'/stats')]);
     if(id!==ratingId)return;
     const shown=who.url?.split('/').pop()||name;
-    const r=stats.chess_rapid?.last?.rating;remember(shown,r?'Rapid '+r:'');
+    const r=stats.chess_rapid?.last?.rating;if(r)store.set('elo',r);remember(shown,r?'Rapid '+r:'');
     const types=k==='all'?['rapid','blitz','bullet','daily']:[k==='600'?'rapid':k];
     el.textContent='';const head=document.createElement('b');head.textContent=shown;el.append(head);
     for(const t of types){const s=stats['chess_'+t],line=document.createElement('div');

@@ -46,3 +46,57 @@ export function strengths(fen,side){
   if(hit.length)out.push(`their ${NAME[hit[0].type]} on ${hit[0].square} is undefended and under attack`);
   return out;
 }
+
+const WORTH={...VAL,k:100};
+// pins and skewers made by the piece now standing on sq
+function lineTactic(c,sq,color){
+  const p=c.get(sq),dirs={b:[[1,1],[1,-1],[-1,1],[-1,-1]],r:[[1,0],[-1,0],[0,1],[0,-1]]};
+  const rays=p.type==='q'?[...dirs.b,...dirs.r]:dirs[p.type];if(!rays)return null;
+  for(const [df,dr] of rays){
+    const seen=[];let f=sq.charCodeAt(0)-97,r=+sq[1]-1;
+    while(seen.length<2){f+=df;r+=dr;if(f<0||f>7||r<0||r>7)break;const s='abcdefgh'[f]+(r+1),q=c.get(s);if(q){if(q.color===color)break;seen.push({...q,square:s})}}
+    if(seen.length<2)continue;const [a,b]=seen;
+    if(WORTH[b.type]>WORTH[a.type]&&a.type!=='p'&&(b.type==='k'||WORTH[b.type]>WORTH[p.type]))return{kind:'pin',text:`pins the ${a.type==='p'?'pawn':NAME[a.type]} on ${a.square} to the ${b.type==='k'?'king':NAME[b.type]} behind it`};
+    if(WORTH[a.type]>WORTH[b.type]&&b.type!=='p'&&WORTH[a.type]>WORTH[p.type])return{kind:'skewer',text:`skewers the ${a.type==='k'?'king':NAME[a.type]}, so the ${NAME[b.type]} behind it falls`};
+  }
+  return null;
+}
+// what a move does: used both to explain it and to judge how hard it is to see
+export function motifs(fen,u){
+  const c=new Chess(fen),m=c.move({from:u.slice(0,2),to:u.slice(2,4),promotion:u[4]}),them=m.color==='w'?'b':'w',out=[];
+  if(c.isCheckmate())return[{kind:'mate',text:'is checkmate'}];
+  if(m.captured){
+    const back=c.attackers(m.to,them).length>0;
+    if(!back)out.push({kind:'free',text:`takes the ${NAME[m.captured]} on ${m.to} for free`});
+    else if(VAL[m.captured]>VAL[m.piece])out.push({kind:'free',text:`wins material: it takes a ${NAME[m.captured]} with a ${NAME[m.piece]||'king'}`});
+    else out.push({kind:'trade',text:`takes the ${NAME[m.captured]} on ${m.to}`});
+  }
+  const board=c.board().flat().filter(p=>p&&p.color===them);
+  const hit=board.filter(p=>c.attackers(p.square,m.color).includes(m.to)&&(p.type==='k'||VAL[p.type]>VAL[m.piece]||!c.attackers(p.square,them).length&&p.type!=='p'));
+  if(hit.length>1)out.push({kind:'fork',text:`forks the ${hit.map(p=>(p.type==='k'?'king':NAME[p.type])+' on '+p.square).join(' and the ')}, and only one can be saved`});
+  else if(hit.length&&hit[0].type!=='k')out.push({kind:'threat',text:`attacks the ${NAME[hit[0].type]} on ${hit[0].square}`});
+  const line=lineTactic(c,m.to,m.color);if(line)out.push(line);
+  if(c.inCheck())out.push({kind:'check',text:'gives check, so they must answer it'});
+  else{ // would you have mate next move if they did nothing?
+    const p=c.fen().split(' ');p[1]=m.color;p[3]='-';
+    try{const n=new Chess(p.join(' '));if(n.moves().some(x=>x.endsWith('#')))out.push({kind:'matethreat',text:'threatens checkmate next move'})}catch{}
+  }
+  if(!out.length){
+    if(m.san.startsWith('O-'))out.push({kind:'quiet',text:'gets your king safe and brings a rook into play'});
+    else if('nb'.includes(m.piece)&&'18'.includes(m.from[1]))out.push({kind:'quiet',text:`develops your ${NAME[m.piece]} to a more active square`});
+    else if(m.piece==='p')out.push({kind:'quiet',text:'is a pawn move that takes space and takes squares away from their pieces'});
+    else out.push({kind:'quiet',text:'improves the piece and keeps your position together'});
+  }
+  return out;
+}
+// how hard the idea is to spot at this rating
+export function difficulty(fen,u,goal,elo){
+  const kinds=motifs(fen,u).map(x=>x.kind),has=(...k)=>k.some(x=>kinds.includes(x));
+  if(goal.type==='mate')return goal.moves===1?'easy':goal.moves===2||(goal.moves===3&&elo>=1600)?'moderate':'hard';
+  if(goal.type!=='material')return'hard';
+  if(has('free')&&goal.moves===1)return'easy';
+  const forcing=has('fork','pin','skewer','check','matethreat','free','trade','threat');
+  return forcing&&goal.moves<=(elo>=1000?3:2)?'moderate':'hard';
+}
+// how often each kind of puzzle should come up
+export const mix=elo=>elo<1000?{easy:.5,moderate:.45,hard:.05}:elo<1600?{easy:.35,moderate:.55,hard:.1}:{easy:.2,moderate:.5,hard:.3};

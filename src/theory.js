@@ -107,6 +107,15 @@ export function initTheory(app){
     const el=$('theorylist');el.innerHTML='';
     const total=FAMILIES.reduce((n,f)=>n+f.lines.length,0),h=document.createElement('small');
     h.textContent=`${known.size} of ${total} lines learned (✓)`;el.append(h);
+    const q=$('tsearch').value.trim().toLowerCase().replace(/defense/g,'defence');
+    if(q){
+      // match opening names, variation names or the first moves ("e4 c5")
+      const hits=FAMILIES.flatMap(f=>f.lines.map(l=>({f,l}))).filter(({f,l})=>q.split(/\s+/).every(w=>`${f.name} ${l.name}`.toLowerCase().includes(w))||l.moves.join(' ').toLowerCase().startsWith(q.replace(/\d+\.\s*/g,'')));
+      h.textContent=hits.length?`${hits.length} match${hits.length>1?'es':''}`:'No opening matches that.';
+      for(const {f,l} of hits){const b=document.createElement('button');b.className='row';const a=document.createElement('b'),s=document.createElement('small');
+        a.textContent=l.name+(known.has(key(f,l))?' ✓':'');s.textContent=f.name;b.append(a,s);b.onclick=()=>{open(f);bar(f,null,l);study(f,l,0);extras(f)};el.append(b)}
+      return;
+    }
     for(const f of FAMILIES){const b=document.createElement('button');b.className='row';
       const done=f.lines.filter(l=>known.has(key(f,l))).length,a=document.createElement('b'),s=document.createElement('small');
       a.textContent=f.name+(done===f.lines.length?' ✓':'');s.textContent=`${done}/${f.lines.length} variations`;b.append(a,s);b.onclick=()=>open(f);el.append(b)}
@@ -114,10 +123,14 @@ export function initTheory(app){
   function open(f){
     $('side').dataset.flip='0';
     bar(f,null,f.lines[0]);study(f,f.lines[0],0);
+    extras(f);
+  }
+  function extras(f){
     const extra=document.createElement('div');extra.className='all';
     for(const [label,side] of [['Practise all as White','w'],['Practise all as Black','b']]){const b=document.createElement('button');b.textContent=label;b.onclick=()=>practise(f,f.lines,side);extra.append(b)}
     $('openings').append(extra);
   }
+  $('tsearch').oninput=list;
   function menu(){list();open(FAMILIES[0]);$('say').textContent='Pick an opening on the left, then a variation under the board.'}
   return{forGame,list,menu,spar:(fen,side,last)=>{bar(null);spar(fen,side,last)}};
 }
