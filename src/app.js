@@ -287,6 +287,9 @@ async function fetchGames(name,count){
   }
   return out.slice(0,count);
 }
+const playersOf=g=>[g.white,g.black].map(p=>`${p.username} (${p.rating})`);
+// "White (rating) vs Black (rating)"
+const versus=g=>{if(g.players)return g.players.join(' vs ');const p=[$('user').value.trim()||'You',`${g.opp} (${g.oppR})`];return (g.color==='w'?p:p.reverse()).join(' vs ')};
 async function analyze(g,name,progress){
   const c=new Chess();c.loadPgn(g.pgn);
   const hist=c.history({verbose:true});
@@ -294,7 +297,7 @@ async function analyze(g,name,progress){
   const me=white?g.white:g.black, opp=white?g.black:g.white;
   const rec={id:g.url,time:g.end_time,color:white?'w':'b',opp:opp.username,oppR:opp.rating,
     result:me.result==='win'?'Won':['agreed','repetition','stalemate','insufficient','50move','timevsinsufficient'].includes(me.result)?'Draw':'Lost',
-    kind:g.time_class,tc:g.time_control,tags:[],moves:hist.map(m=>({san:m.san,u:uci(m),fen:m.before,color:m.color})),end:c.fen(),mistakes:[]};
+    kind:g.time_class,tc:g.time_control,players:playersOf(g),tags:[],moves:hist.map(m=>({san:m.san,u:uci(m),fen:m.before,color:m.color})),end:c.fen(),mistakes:[]};
   const ev=[];
   for(let i=0;i<=hist.length;i++){
     if(stop)return null;
@@ -650,8 +653,8 @@ function schedule(g,m,clean){
 const theirs=g=>!g.tags||!g.evals?[]:g.moves.flatMap((mv,i)=>mv.color!==g.color&&['Mistake','Miss','Blunder'].includes(g.tags[i])&&g.best[i]&&g.best[i]!==mv.u?
   [{i,num:Math.floor(i/2)+1,fen:mv.fen,san:mv.san,played:mv.u,best:g.best[i],bestWin:win(mv.color==='w'?g.evals[i]:-g.evals[i]),theirs:true,solved:false}]:[]);
 // puzzles from strangers near your rating, found through your opponents' recent games
-let strangers=store.get('strangers',[]);
-const strangerPool=()=>strangers.map(x=>({g:{id:x.id,time:x.time,oppR:x.rating,moves:[],stranger:true},m:{...x.m,theirs:true,solved:false}}));
+let strangers=store.get('strangers',[]).filter(x=>x.players);
+const strangerPool=()=>strangers.map(x=>({g:{id:x.id,time:x.time,oppR:x.rating,players:x.players,color:x.color,moves:[],stranger:true},m:{...x.m,theirs:true,solved:false}}));
 async function findStrangers(){
   const note=t=>{$('status').textContent=t};
   if(busy)return note('Still analyzing your games. Try again when that finishes.');
@@ -671,7 +674,7 @@ async function findStrangers(){
       const {g,p}=fits[Math.floor(Math.random()*fits.length)];used.add(g.url);
       let rec;try{rec=await analyze(g,p.username,(i,t)=>{$('progress').hidden=false;$('progress').value=(done+i/t)/5;note(`Checking a ${p.rating}-rated player's game, ${done+1} of 5…`)})}catch{continue}
       if(!rec)break;done++;
-      for(const m of rec.mistakes){strangers.push({id:rec.id,time:rec.time,rating:p.rating,m});found++}
+      for(const m of rec.mistakes){strangers.push({id:rec.id,time:rec.time,rating:p.rating,players:rec.players,color:rec.color,m});found++}
       strangers=strangers.slice(-150);store.set('strangers',strangers);
     }
     note(found?`${found} new puzzles from players near your rating are ready.`:'I could not find any new ones this time. Try again later.');
@@ -779,7 +782,8 @@ function solve(g,m,goal,first){
   const step=(fen,found,last,history,best,trail=[{fen,last}])=>{
     ++token;const c=new Chess(fen);let sel=null,tries=0;
     const title=`Free practice: your move ${found+1}`;
-    const head=found?'Keep going. You have not collected the reward yet.':m.theirs?`From a ${g.oppR}-rated player (${date(g.time)}). You are ${who}. They played ${m.san} here.`:`${date(g.time)} vs ${g.opp}. You are ${who}. In the game you played ${m.san}.`;
+    // a stranger's puzzle is from the analyzed player's side; an opponent's slip is from the other side of your game
+    const head=found?'Keep going. You have not collected the reward yet.':`${versus(g)} · ${date(g.time)}. You are ${who}. ${g.stranger||m.theirs?'They':'In the game you'} played ${m.san}${g.stranger||m.theirs?' here':''}.`;
     const paint=(extra={})=>draw(fen,{last,onTap:tap,...extra});
     const mineAt=token,look=()=>best||evalFen(fen,DEPTH+2);
     const buttons=[['Hint',async()=>{const r=await look();if(mineAt===token)note('Look at the piece on '+r.pv[0].slice(0,2)+'.')}],
@@ -878,7 +882,7 @@ $('go').onclick=async()=>{
     const list=await fetchGames(name,+$('count').value);
     if(!list.length)throw new Error('No games of that type found.');
     let n=0;
-    for(const g of list){n++;if(games[g.url]?.v===3){games[g.url].tc=g.time_control;save();continue}
+    for(const g of list){n++;if(games[g.url]?.v===3){games[g.url].tc=g.time_control;games[g.url].players=playersOf(g);save();continue}
       const r=await analyze(g,name,(i,t)=>($('progress').hidden=false,$('progress').value=(n-1+i/t)/list.length,$('status').textContent=`Analyzing game ${n} of ${list.length} (move ${Math.ceil(i/2)} of ${Math.ceil(t/2)})…`));
       if(!r)break;for(const x of r.mistakes)x.solved=!!games[g.url]?.mistakes.find(o=>o.i===x.i)?.solved;games[g.url]=r;save();refresh();if(!touched&&sorted()[0])review(sorted()[0],0)}
     $('status').textContent=stop?'Stopped. Finished games are saved.':'Done. Open "Practice" to retry your mistakes.';
