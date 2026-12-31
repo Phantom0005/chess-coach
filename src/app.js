@@ -436,7 +436,9 @@ let token=0;
 function explore(fen,flip,title,lines,buttons,last=[],history=[],arrow,badge){
   const id=++token;let sel=null;
   const paint=(extra={})=>{drawBoard(fen,flip,{last,onTap:tap,...extra});addArrow(arrow,flip);addBadge(badge)};
-  const extra=history.length?[['↶ Undo',history[history.length-1]]]:[];
+  // after trying your own moves, Back undoes one of them instead of jumping to the game
+  const undo=history[history.length-1];
+  const side=undo?[['◀ Back one move',undo],[cur?'⮐ Back to game':'⮐ Start over',cur?()=>review(cur.g,cur.i):history[0]]]:null;
   function tap(sq){
     const c=new Chess(fen),p=c.get(sq);
     if(p&&p.color===c.turn()){touched=true;sel=sq;return paint({sel,targets:c.moves({square:sq,verbose:true}).map(x=>x.to)})}
@@ -454,11 +456,13 @@ function explore(fen,flip,title,lines,buttons,last=[],history=[],arrow,badge){
       $('ptext').innerHTML='';for(const t of [score,reply.length?'Best continuation: '+reply.join(' '):'']){const e=document.createElement('p');e.textContent=t;$('ptext').append(e)}
     }).catch(e=>{if(mine===token)$('ptext').textContent=e.message});
   }
-  paint();info(title,lines,[...extra,...buttons]);
+  paint();info(title,lines,side||buttons);
+  if(undo)lineNav={step:d=>{if(d<0)undo()},token:id};
 }
 document.addEventListener('keydown',e=>{
-  if(!cur||e.ctrlKey||e.altKey||e.metaKey||/INPUT|SELECT|TEXTAREA/.test(e.target.tagName))return;
+  if(e.ctrlKey||e.altKey||e.metaKey||/INPUT|SELECT|TEXTAREA/.test(e.target.tagName))return;
   if(lineNav&&lineNav.token===token){const d={ArrowLeft:-1,ArrowRight:1}[e.key];if(d){e.preventDefault();lineNav.step(d)}return}
+  if(!cur)return;
   const n=cur.g.moves.length,to={ArrowLeft:cur.i-1,ArrowRight:cur.i+1,ArrowUp:0,ArrowDown:n}[e.key];
   if(to===undefined)return;
   e.preventDefault();touched=true;review(cur.g,Math.max(0,Math.min(n,to)));
