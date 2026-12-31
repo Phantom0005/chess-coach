@@ -649,7 +649,36 @@ function schedule(g,m,clean){
 // puzzles from your opponents' slips: players rated about like you
 const theirs=g=>!g.tags||!g.evals?[]:g.moves.flatMap((mv,i)=>mv.color!==g.color&&['Mistake','Miss','Blunder'].includes(g.tags[i])&&g.best[i]&&g.best[i]!==mv.u?
   [{i,num:Math.floor(i/2)+1,fen:mv.fen,san:mv.san,played:mv.u,best:g.best[i],bestWin:win(mv.color==='w'?g.evals[i]:-g.evals[i]),theirs:true,solved:false}]:[]);
-const positions=()=>Object.values(games).flatMap(g=>[...g.mistakes,...theirs(g)].map(m=>({g,m})));
+// puzzles from strangers near your rating, found through your opponents' recent games
+let strangers=store.get('strangers',[]);
+const strangerPool=()=>strangers.map(x=>({g:{id:x.id,time:x.time,oppR:x.rating,moves:[],stranger:true},m:{...x.m,theirs:true,solved:false}}));
+async function findStrangers(){
+  const note=t=>{$('status').textContent=t};
+  if(busy)return note('Still analyzing your games. Try again when that finishes.');
+  const elo=store.get('elo'),names=[...new Set(Object.values(games).map(g=>g.opp))].sort(()=>Math.random()-.5),me=user.toLowerCase();
+  if(!elo||!names.length)return note('Analyze your own games first, so I know your rating and where to look.');
+  busy=true;stop=false;$('others').disabled=true;$('go').textContent='Stop';
+  const used=new Set(strangers.map(x=>x.id));let done=0,found=0;
+  try{
+    for(const name of names.slice(0,12)){
+      if(done>=5||stop)break;
+      note('Looking for players near '+elo+'…');
+      let list;try{const {archives}=await getJSON(`https://api.chess.com/pub/player/${encodeURIComponent(name.toLowerCase())}/games/archives`);list=(await getJSON(archives[archives.length-1])).games}catch{continue}
+      const fits=[];
+      for(const g of list)if(g.rules==='chess'&&g.time_class==='rapid'&&g.pgn&&!used.has(g.url)&&![g.white.username,g.black.username].some(u=>u.toLowerCase()===me))
+        for(const p of [g.white,g.black])if(Math.abs(p.rating-elo)<=100)fits.push({g,p});
+      if(!fits.length)continue;
+      const {g,p}=fits[Math.floor(Math.random()*fits.length)];used.add(g.url);
+      let rec;try{rec=await analyze(g,p.username,(i,t)=>{$('progress').hidden=false;$('progress').value=(done+i/t)/5;note(`Checking a ${p.rating}-rated player's game, ${done+1} of 5…`)})}catch{continue}
+      if(!rec)break;done++;
+      for(const m of rec.mistakes){strangers.push({id:rec.id,time:rec.time,rating:p.rating,m});found++}
+      strangers=strangers.slice(-150);store.set('strangers',strangers);
+    }
+    note(found?`Added ${found} puzzles from players near your rating. Press Free practice.`:'I could not find any new ones this time. Try again later.');
+  }catch(e){note(e.message)}
+  busy=false;stop=false;$('others').disabled=false;$('progress').hidden=true;$('go').textContent='Analyze my games';listMistakes();
+}
+const positions=()=>[...strangerPool(),...Object.values(games).flatMap(g=>[...g.mistakes,...theirs(g)].map(m=>({g,m})))];
 function due(){const all=store.get('reviews',{}),now=Date.now();return positions().filter(x=>all[posKey(x.g,x.m)]?.due<=now)}
 function dueLabel(){
   const all=store.get('reviews',{}),n=due().length,later=Object.values(all).filter(r=>r.due>Date.now()).length;
@@ -659,7 +688,7 @@ function dueLabel(){
 const nextPuzzle=()=>reviewing&&due().length?freePractice(true):freePractice();
 async function freePractice(review){
   reviewing=review===true;
-  const all=reviewing?due():sorted().flatMap(g=>[...g.mistakes,...theirs(g)].map(m=>({g,m})));
+  const all=reviewing?due():[...sorted().flatMap(g=>[...g.mistakes,...theirs(g)].map(m=>({g,m}))),...strangerPool()];
   if(!all.length)return void($('say').textContent='Press "Analyze my games" first, so I have positions to give you.');
   show('play');cur=null;lineNav=null;touched=true;moveList();
   const mine=++token;
@@ -686,6 +715,7 @@ async function freePractice(review){
   goal.level=level;goal.dirty=goal.counted=false;
   lastFree=pick.m;solve(pick.g,pick.m,goal,r);
 }
+const seeGame=(g,m)=>['See the game',()=>g.stranger?window.open(g.id,'_blank','noopener'):review(g,m.i+1)];
 function solve(g,m,goal,first){
   const side=m.fen.split(' ')[1],flip=side==='b',startBal=balance(m.fen,side);
   const prev=m.i>0?g.moves[m.i-1]:null,who=side==='w'?'White':'Black';
@@ -704,7 +734,7 @@ function solve(g,m,goal,first){
     if(!goal.dirty&&!goal.counted){goal.counted=true;const n=store.get('streak',0)+1;store.set('streak',n);store.set('best',Math.max(n,store.get('best',0)));listMistakes()}
     const fen=trail[trail.length-1].fen,t=reward(fen,cp);
     solved({title:head,lines:['Goal: '+goal.text,...history,t],trail,flip,decorate:label,next:['Next puzzle ▶',nextPuzzle],
-      extra:[['↻ Do it again',()=>solve(g,m,goal,first)],['Keep playing vs computer',()=>theory.spar(fen,side,trail[trail.length-1].last)],['See the game',()=>review(g,m.i+1)]]});
+      extra:[['↻ Do it again',()=>solve(g,m,goal,first)],['Keep playing vs computer',()=>theory.spar(fen,side,trail[trail.length-1].last)],seeGame(g,m)]});
     note(t);
   };
   const mark=(fen,mv,ok)=>{
@@ -736,7 +766,7 @@ function solve(g,m,goal,first){
     const mineAt=token,look=()=>best||evalFen(fen,DEPTH+2);
     const buttons=[['Hint',async()=>{const r=await look();if(mineAt===token)note('Look at the piece on '+r.pv[0].slice(0,2)+'.')}],
       ['Show me this move',async()=>{spoil();const r=await look();if(mineAt!==token)return;addArrow(r.pv[0],flip);note('Best is '+line(fen,r.pv,1)[0]+'. Play it to continue.')}],
-      ['Watch the whole idea',demo],['Next position',nextPuzzle],['See the game',()=>review(g,m.i+1)]];
+      ['Watch the whole idea',demo],['Next position',nextPuzzle],seeGame(g,m)];
     const open=()=>{paint();info(title,['Goal: '+goal.text,head,...history],buttons);label()};
     async function tap(sq){
       const p=c.get(sq);
@@ -794,7 +824,7 @@ function solve(g,m,goal,first){
   };
   step(m.fen,0,prev?[prev.u.slice(0,2),prev.u.slice(2,4)]:[],[],first);
 }
-$('free').onclick=()=>freePractice();$('due').onclick=()=>freePractice(true);dueLabel();
+$('free').onclick=()=>freePractice();$('others').onclick=findStrangers;$('due').onclick=()=>freePractice(true);dueLabel();
 // buttons under the board
 const jumpTo=i=>{if(cur){touched=true;review(cur.g,Math.max(0,Math.min(cur.g.moves.length,i)))}};
 $('tfirst').onclick=()=>jumpTo(0);$('tlast').onclick=()=>jumpTo(1e4);
