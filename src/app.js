@@ -564,28 +564,44 @@ function practice(i){show('play');cur=null;lineNav=null;moveList();token++;touch
     if(!here())return;
     if(good){m.solved=true;save();listMistakes();
       const head=u===m.best?`✓ ${san} is the best move!`:`✓ ${san} works too!`,why=`${san} ${motifs(m.fen,u).map(x=>x.text).join(', and ')}.`;
-      playOut(c.fen(),flip,[mv.from,mv.to],(said,now,finished)=>info(head,[why,...(said.length?['How it continues: '+said.join(' ')+(finished?'':' …')]:['Showing how it continues…']),...(finished?[standing(now)]:[])],[['Try again',()=>practice(i)],next]));
+      solved({title:head,lines:[why],flip,next:['Next puzzle ▶',next[1]],extra:[['Try again',()=>practice(i)]],
+        trail:[{fen:m.fen,last:prev?[prev.u.slice(0,2),prev.u.slice(2,4)]:[]},{fen:c.fen(),last:[mv.from,mv.to],san}]});
+      $('say').textContent=why;
     }
     else{paint(m.fen);addArrow(m.best,flip);const r=a.pv.length?line(c.fen(),a.pv,4).join(' '):'';info(`✗ ${san} isn't strong enough`,[r?'Your opponent can answer: '+r:'This throws away the advantage.'],buttons())}}
   paint(m.fen);info(title,base,buttons())}
-// after a solved puzzle, both sides play a few best moves so you can see where it leads
-async function playOut(fen,flip,last,show,plies=4){
-  const at=++token;let f=fen,cp;const said=[];
-  drawBoard(f,flip,{last});show(said,null,false);
-  const side=flip?'b':'w';
-  try{
-    for(let k=0;k<plies;k++){
-      if(new Chess(f).isGameOver())break;
-      const r=await evalFen(f,DEPTH+2);if(at!==token)return;
-      await new Promise(ok=>setTimeout(ok,1100));if(at!==token)return;
-      const c=new Chess(f),m=play(c,r.pv[0]);if(!m)break;
-      f=c.fen();said.push(m.san);drawBoard(f,flip,{last:[m.from,m.to]});show(said,null,false);
-    }
-    const c=new Chess(f);
-    if(!c.isGameOver()){const r=await evalFen(f,DEPTH+2);if(at!==token)return;cp=c.turn()===side?r.cp:-r.cp}
-    else cp=c.isCheckmate()?(c.turn()===side?-10000:10000):0;
-    show(said,cp,true);
-  }catch(e){if(at===token)$('say').textContent=e.message}
+// after a solved puzzle: step through it with the arrows (never back past its start), or watch the best continuation
+function solved({title,lines,trail,flip,next,extra=[],decorate=()=>{}}){
+  const at=++token,side=flip?'b':'w',list=trail.slice();
+  let k=list.length-1,extended=false,loading=false,playing=0,now=null;
+  const render=()=>{
+    const x=list[k];drawBoard(x.fen,flip,{last:x.last});
+    const said=list.slice(1).map((y,i)=>i+1===k?'['+y.san+']':y.san).join(' ');
+    info(title,[...lines,(extended?'Best moves: ':'Your line: ')+said,...(now===null?[]:[standing(now)]),'Use ← → to step through the moves.'],
+      [next,['★ Show best moves',best],['◀',()=>step(-1)],['▶',()=>step(1)],...extra]);
+    decorate();lineNav={step,token};
+  };
+  const step=d=>{playing++;k=Math.max(0,Math.min(list.length-1,k+d));render()};
+  const wait=()=>new Promise(ok=>setTimeout(ok,1100));
+  async function best(){
+    const run=++playing,live=()=>at===token&&run===playing;
+    try{
+      if(!extended){
+        if(loading)return;loading=true;$('say').textContent='Working out the best moves…';
+        const c=new Chess(list[list.length-1].fen),more=[];
+        for(let i=0;i<4&&!c.isGameOver();i++){const r=await evalFen(c.fen(),DEPTH+2);const m=play(c,r.pv[0]);if(!m)break;more.push({fen:c.fen(),last:[m.from,m.to],san:m.san})}
+        if(c.isGameOver())now=c.isCheckmate()?(c.turn()===side?-10000:10000):0;
+        else{const r=await evalFen(c.fen(),DEPTH+2);now=c.turn()===side?r.cp:-r.cp}
+        loading=false;if(at!==token)return;
+        k=list.length-1;list.push(...more);extended=true;
+        if(run!==playing)return render();
+        $('say').textContent='Here is how it goes with the best moves. '+standing(now);
+      }else k=0;
+      render();
+      while(k<list.length-1){await wait();if(!live())return;k++;render()}
+    }catch(e){loading=false;if(at===token)$('say').textContent=e.message}
+  }
+  render();
 }
 const standing=cp=>cp>=9000?'You have a forced checkmate.':cp<=-9000?'They have a forced checkmate.':`Position now: ${cp>=0?'+':'−'}${Math.abs(cp/100).toFixed(1)} for you, ${cp>=300?'you are winning':cp>=150?'you are clearly better':cp>=50?'you are a bit better':cp>-50?'about even':cp>-150?'they are a bit better':'they are clearly better'}.`;
 // free practice: a random spot where you missed something worth having, played out until you get it
@@ -632,15 +648,11 @@ function solve(g,m,goal,first){
     const net=balance(fen,side)-startBal,why=strengths(fen,side);
     return `${trade(m.fen,fen,side)}${net>0?` That is ${net} point${net>1?'s':''} of material gained.`:''}${why.length?' Also, '+why.join(', and ')+'.':''} The engine now says ${edge(cp)}${cp>=300?', which is winning':cp>=150?', clearly better':cp>=50?', a bit better':cp>-50?', about even':', still worse, but better than what happened in the game'}.`;
   };
-  const over=(fen,last,history,cp,head)=>{
-    const t=reward(fen,cp);
-    const screen=extra=>{info(head,['Goal: '+goal.text,...history,t,...extra],[['Next position',freePractice],['↻ Do it again',()=>solve(g,m,goal,first)],['Keep playing vs computer',()=>theory.spar(fen,side,last)],['See the game',()=>review(g,m.i+1)]]);
-    label()};
-    playOut(fen,flip,last,(said,now,finished)=>{
-      const extra=said.length?['How it continues: '+said.join(' ')+(finished?'':' …')]:['Showing how it continues…'];
-      if(finished)extra.push(standing(now));
-      screen(extra);note(finished?t+' '+extra.join(' '):t);
-    });
+  const over=(trail,history,cp,head)=>{
+    const fen=trail[trail.length-1].fen,t=reward(fen,cp);
+    solved({title:head,lines:['Goal: '+goal.text,...history,t],trail,flip,decorate:label,next:['Next puzzle ▶',freePractice],
+      extra:[['↻ Do it again',()=>solve(g,m,goal,first)],['Keep playing vs computer',()=>theory.spar(fen,side,trail[trail.length-1].last)],['See the game',()=>review(g,m.i+1)]]});
+    note(t);
   };
   const mark=(fen,mv,ok)=>{
     draw(fen,{last:[mv.from,mv.to]});
@@ -661,7 +673,7 @@ function solve(g,m,goal,first){
     const x=steps[steps.length-1],c=new Chess(x.fen);
     const t=reward(x.fen,c.isCheckmate()?10000:first.cp);info('Watch the idea',['Goal: '+goal.text,said.join(' '),t],stop);note(t);
   };
-  const step=(fen,found,last,history,best)=>{
+  const step=(fen,found,last,history,best,trail=[{fen,last}])=>{
     ++token;const c=new Chess(fen);let sel=null,tries=0;
     const title=`Free practice: your move ${found+1}`;
     const head=found?'Keep going. You have not collected the reward yet.':`${date(g.time)} vs ${g.opp}. You are ${who}. In the game you played ${m.san}.`;
@@ -707,18 +719,20 @@ function solve(g,m,goal,first){
         await new Promise(ok=>{show([['Continue ▶',ok]])});if(at!==token)return;
         const done=found+1,hist=[...history,`✓ ${done}. ${because}`];
         if(!found){m.solved=true;save();listMistakes()}
-        const end=(f,l,v,h)=>over(f,l,h,v,'Free practice: you got it');
-        if(after.isGameOver())return end(after.fen(),[mv.from,mv.to],cp,hist);
+        const mineTrail=[...trail,{fen:after.fen(),last:[mv.from,mv.to],san:mv.san}];
+        const end=(t,v,h)=>over(t,h,v,'Free practice: you got it');
+        if(after.isGameOver())return end(mineTrail,cp,hist);
         const next=walk(after.fen(),a.pv,2),net=balance(after.fen(),side)-startBal;
         // collected: the gain is on the board and their best reply is not another capture
         const got=goal.type==='material'?net>=goal.points&&!next[0]?.loud:goal.type==='mate'?false:done>=goal.moves&&!next[0]?.loud;
-        if(got)return end(after.fen(),[mv.from,mv.to],cp,hist);
+        if(got)return end(mineTrail,cp,hist);
         note('Correct! Watch my reply…');
         const om=next[0].m,f2=next[0].fen,l2=[om.from,om.to],h2=[...hist,`They played ${om.san}`];
-        if(new Chess(f2).isGameOver())return end(f2,l2,cp,h2);
+        const full=[...mineTrail,{fen:f2,last:l2,san:om.san}];
+        if(new Chess(f2).isGameOver())return end(full,cp,h2);
         const now=balance(f2,side)-startBal;
-        if((goal.type==='material'&&now>=goal.points&&!next[1]?.loud)||done>=MAXMOVES)return end(f2,l2,cp,h2);
-        step(f2,done,l2,h2,null);
+        if((goal.type==='material'&&now>=goal.points&&!next[1]?.loud)||done>=MAXMOVES)return end(full,cp,h2);
+        step(f2,done,l2,h2,null,full);
       }catch(e){if(at===token){open();note(e.message)}}
     }
     open();note(found?'Your move again.':'Find the move that starts it. Goal: '+goal.text);
