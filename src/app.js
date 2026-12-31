@@ -165,7 +165,19 @@ function coachNote(m,tag,before,after){
   return out.join(' ');
 }
 /* questions: answered from the position and the engine, matched by keywords */
-const HELP='Let\'s stick to this game. Try things like: "Go to move 18", "Show my last brilliant move", "What were my mistakes?", "Explain move 5", "How was my opening?", "What is the best move?", "Why?", "What is my opponent threatening?", "Who is winning?", "Is anything hanging?", "What is the plan?", or "What if I play Nf3?"';
+const HELP='Hmm, I don\'t have a good answer for that one. I\'m a simple built-in helper, not a full AI, so I\'m best with things like "What were my mistakes?", "Why?", "What is the best move?" or "Go to move 18".';
+const SMALL=[
+  [/^(hi+|hey+|hello|yo+|sup|wsg|wassup|what'?s up|good (morning|afternoon|evening))\b[\s!.?]*(prof(essor)?|there|bro)?[\s!.?]*$/,['Hey there! Good to see you. What\'s on your mind?','Hello! Ready when you are.','Yo! How\'s it going?']],
+  [/how (are|r) (you|u)|how'?s it going|how you doing|\bhbu\b/,['I\'m doing great, thanks for asking. How about you?']],
+  [/^(i'?m |im )?(good|great|fine|ok|okay|alright|chilling|not bad)[\s!.]*$/,['Glad to hear it!','Nice.']],
+  [/^(thanks|thank you|thx|ty|appreciate it)\b/,['Any time!','You\'re very welcome.']],
+  [/who (are|r) (you|u)|your name|are you (real|an? ai|a bot)/,['I\'m the Professor, your chess coach. I\'m a simple program with built-in replies, not a real AI.']],
+  [/joke|funny/,['Why did the chess player bring a ladder? To get to the next level.','I used to know a joke about en passant, but it passed me by.']],
+  [/^(bye|goodbye|gn|good night|cya|see (ya|you))\b/,['See you next game!','Bye! Go win some.']],
+  [/^(lol|lmao|haha+|bruh|wow|nice|cool)\b[\s!.?]*$/,['Ha! Right?','I know.']],
+  [/i('?m| am)? ?(suck|bad|terrible|trash)/,['Everyone blunders, even grandmasters. We\'ll fix one mistake at a time.']]
+];
+function smallTalk(q){const hit=SMALL.find(([r])=>r.test(q.toLowerCase().trim()));return hit?hit[1][Math.floor(Math.random()*hit[1].length)]:null}
 const evalText=(fen,r)=>{const w=(fen.split(' ')[1]==='w'?r.cp:-r.cp)/100,who=w>0?'White':'Black',x=Math.abs(w);return x>90?`${who} has a forced checkmate.`:x<.5?'The position is about even.':`${who} is ${x<1.5?'a little better':x<3.5?'clearly better':'winning'} (about ${x.toFixed(1)} pawns).`};
 function loose(c){return c.board().flat().filter(p=>p&&p.type!=='k'&&c.isAttacked(p.square,p.color==='w'?'b':'w')&&!c.isAttacked(p.square,p.color)).map(p=>`the ${p.color==='w'?'white':'black'} ${NAME[p.type]} on ${p.square}`)}
 async function answer(q,fen){
@@ -248,7 +260,7 @@ function command(q){
 let asking=0;
 async function askProfessor(e){
   e.preventDefault();const q=$('q').value.trim();if(!q)return;
-  const done=command(q);if(done){asking++;touched=true;$('say').textContent=done;$('q').value='';return}
+  const done=smallTalk(q)||command(q);if(done){asking++;touched=true;$('say').textContent=done;$('q').value='';return}
   const fen=boardFen,id=++asking;
   touched=true;$('say').textContent='Let me think…';
   // questions about the move just played use the saved note for it
