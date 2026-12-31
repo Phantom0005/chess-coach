@@ -848,7 +848,7 @@ function solve(g,m,goal,first){
 }
 $('free').onclick=()=>freePractice();$('src').value=store.get('src','mix');$('newonly').checked=store.get('newonly',false);$('src').onchange=()=>store.set('src',$('src').value);$('newonly').onchange=()=>store.set('newonly',$('newonly').checked);$('due').onclick=()=>freePractice(true);dueLabel();
 // buttons under the board
-const jumpTo=i=>{if(cur){touched=true;review(cur.g,Math.max(0,Math.min(cur.g.moves.length,i)))}};
+const jumpTo=i=>{if(lineNav?.token===token&&lineNav.jump)return lineNav.jump(i===0);if(cur){touched=true;review(cur.g,Math.max(0,Math.min(cur.g.moves.length,i)))}};
 $('tfirst').onclick=()=>jumpTo(0);$('tlast').onclick=()=>jumpTo(1e4);
 const arrowKey=key=>document.body.dispatchEvent(new KeyboardEvent('keydown',{key,bubbles:true}));
 $('tprev').onclick=()=>arrowKey('ArrowLeft');$('tnext').onclick=()=>arrowKey('ArrowRight');
@@ -896,7 +896,7 @@ const theory=initTheory({$,store,explore,info,evalFen,line,play,uci,
   token:{bump:()=>++token,now:()=>token},
   // leaving a game review: clear its move list and graph
   clearSide:()=>{if(cur){$('side').dataset.flip=cur.g.color==='b'?'1':'0'}cur=null;lineNav=null;$('moves').innerHTML='';$('graph').hidden=true},
-  arrows:fn=>{lineNav={step:fn,token}},
+  arrows:(fn,jump)=>{lineNav={step:fn,jump,token}},
   arrow:(u,flip)=>addArrow(u,flip),
   board:(fen,flip,title,lines,buttons,last,tap,arrow)=>{
     drawBoard(fen,flip,{last,onTap:tap});addArrow(arrow,flip);info(title,lines,buttons);

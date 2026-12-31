@@ -81,25 +81,42 @@ export function initTheory(app){
   }
   // past the book: a real game against Stockfish
   function spar(fen,side,last){
-    token.bump();const at=token.now(),flip=side==='b',c=new Chess(fen);
+    token.bump();const mine=token.now(),flip=side==='b',c=new Chess(fen);
     const title='Playing the computer',buttons=[['Theory list',()=>menu()]];
     const over=()=>c.isCheckmate()?'Checkmate!':c.isDraw()?'Draw.':null;
-    let sel=null;
-    const show=(msg,tap)=>app.board(c.fen(),flip,title,[msg],buttons,last,tap);
+    let sel=null,at=0,turnId=0;
+    // every position so far, so the arrow keys can go back (never before where you started)
+    const hist=[{fen,last}];
+    const show=(msg,tap)=>app.board(c.fen(),flip,title,[msg],buttons,hist[at].last,tap);
     const tap=sq=>{
       if(c.turn()!==side)return;const p=c.get(sq);
       if(p&&p.color===side){sel=sq;return show('Your move.',tap).targets(sel,c.moves({square:sq,verbose:true}).map(x=>x.to))}
       if(!sel)return;const m=c.moves({square:sel,verbose:true}).find(x=>x.to===sq);if(!m)return;
-      play(c,uci(m));last=[m.from,m.to];sel=null;turn();
+      play(c,uci(m));push(m);turn();
     };
+    // a new move from an earlier position replaces what came after it
+    const push=m=>{hist.length=at+1;hist.push({fen:c.fen(),last:[m.from,m.to]});at++;sel=null};
     async function turn(){
+      const id=++turnId;
       if(over())return show(over());
       if(c.turn()===side){show('Your move.',tap);return void($('say').textContent='Your move.')}
       show('The computer is thinking…');
       let r;try{r=await evalFen(c.fen(),8)}catch(e){return show(e.message)}
-      if(at!==token.now())return;
-      const m=play(c,r.pv[0]);last=[m.from,m.to];turn();
+      if(id!==turnId||mine!==token.now())return;
+      push(play(c,r.pv[0]));turn();
     }
+    const go=k=>{
+      k=Math.max(0,Math.min(hist.length-1,k));if(k===at)return;
+      at=k;sel=null;c.load(hist[at].fen);
+      if(at===hist.length-1)return turn();
+      turnId++;
+      const yours=c.turn()===side;
+      show(`${yours?'Taken back. Play a different move, or press → to return.':'This is where you started. Press → to go forward.'}`,yours?tap:undefined);
+    };
+    const mineAt=k=>hist[k].fen.split(' ')[1]===side;
+    const hop=d=>{let k=at+d;while(k>0&&k<hist.length-1&&!mineAt(k))k+=d;go(k)};
+    buttons.unshift(['↶ Take back move',()=>{if(at)hop(-1)}]);
+    app.arrows(hop,first=>go(first?0:hist.length-1));
     turn();
   }
   // the Theory tab
