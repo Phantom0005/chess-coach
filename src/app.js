@@ -584,14 +584,15 @@ async function bestLine(g,i){
 }
 function review(g,i){show('play');cur={g,i};lineNav=null;
   const fen=i<g.moves.length?g.moves[i].fen:g.end,prev=g.moves[i-1],mis=g.mistakes.find(m=>m.i===i-1);
+  const hints=store.get('bestArrow',false),nextBest=g.best?.[i];
   explore(fen,g.color==='b',`vs ${g.opp}, ${date(g.time)}`,[prev?`${Math.ceil(i/2)}${prev.color==='w'?'.':'...'} ${prev.san}${g.tags?' ('+g.tags[i-1]+')':''}`:'Start of the game',],
-    [['◀ Back',()=>review(g,Math.max(0,i-1))],['Next ▶',()=>review(g,Math.min(g.moves.length,i+1))],
+    [[hints?'💡 Hide best move':'💡 Show best move',()=>{store.set('bestArrow',!hints);review(g,i)}],['◀ Back',()=>review(g,Math.max(0,i-1))],['Next ▶',()=>review(g,Math.min(g.moves.length,i+1))],
      ['Next mistake',()=>{const n=g.mistakes.find(m=>m.i+1>i);if(n)review(g,n.i+1)}],
      ...(prev&&g.tags&&['Inaccuracy','Mistake','Miss','Blunder'].includes(g.tags[i-1])?[['Show best line',()=>bestLine(g,i)]]:[]),
-     ...(mis?[['Retry this',()=>{queue=g.mistakes.map(m=>({g,m}));practice(g.mistakes.indexOf(mis))}]]:[])],prev?[prev.u.slice(0,2),prev.u.slice(2,4)]:[],[],prev&&g.best&&g.best[i-1]!==prev.u?g.best[i-1]:null,prev&&g.tags?[prev.u.slice(2,4),g.tags[i-1]]:null);
+     ...(mis?[['Retry this',()=>{queue=g.mistakes.map(m=>({g,m}));practice(g.mistakes.indexOf(mis))}]]:[])],prev?[prev.u.slice(0,2),prev.u.slice(2,4)]:[],[],hints?nextBest||null:prev&&g.best&&g.best[i-1]!==prev.u?g.best[i-1]:null,prev&&g.tags?[prev.u.slice(2,4),g.tags[i-1]]:null);
   moveList(g,i); // after the board is drawn, so the professor's note is not overwritten
   // the played move was fine, so the best-move arrow is only a faint suggestion
-  if(prev&&g.tags&&!['Inaccuracy','Mistake','Miss','Blunder'].includes(g.tags[i-1]))$('board').querySelector('.arrow:not(.mine)')?.classList.add('faint');
+  if(!hints&&prev&&g.tags&&!['Inaccuracy','Mistake','Miss','Blunder'].includes(g.tags[i-1]))$('board').querySelector('.arrow:not(.mine)')?.classList.add('faint');
 }
 function practice(i){show('play');cur=null;lineNav=null;moveList();token++;touched=true;const {g,m}=queue[i];{const log=store.get('seenPos',{});log[m.fen]=Date.now();store.set('seenPos',log)}const flip=g.color==='b';let sel=null,done=false;
   const next=['Next puzzle ▶',()=>practice((i+1)%queue.length)];
@@ -880,6 +881,7 @@ $('gsearch').oninput=listGames;
 document.addEventListener('keydown',e=>{
   if(e.ctrlKey||e.altKey||e.metaKey||/INPUT|SELECT|TEXTAREA|BUTTON/.test(e.target.tagName))return;
   if(e.key==='f')return flipBoard();
+  if(e.key==='b')return [...$('pbtns').children].find(b=>/best move/.test(b.textContent))?.click();
   const press=re=>[...$('pbtns').children].find(b=>re.test(b.textContent))?.click();
   if(e.key==='n')return press(/Next puzzle|Next position/);
   if(e.key==='r')return press(/Try again|Do it again|Retry/);
