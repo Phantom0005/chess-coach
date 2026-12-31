@@ -1,0 +1,33 @@
+// optional AI answers from Gemini, using a key the player pastes in. The key stays in this browser:
+// it is never written into the site, the repository or the backup file.
+import {Chess} from 'chess.js';
+const URL_='https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-latest:generateContent';
+const RULES=`You are a friendly chess coach talking to a player rated about 1300-1700. Answer their question in plain English, in under 140 words, without markdown.
+Use the Stockfish lines and scores given to you as the truth. Do not invent tactics, threats or moves that are not on the board or in those lines.
+Explain the purpose: threats, hanging pieces, king safety, piece activity, pawn structure. If a move is quiet, say what it improves or prevents. If the facts given are not enough, say so.`;
+export default function initAI({$,store,evalFen,line,current}){
+  const key=()=>store.get('aikey','');
+  const score=(r,fen)=>{const s=fen.split(' ')[1]==='w'?1:-1;return r.mate!==undefined&&r.mate!==0?'forced mate':((r.cp*s)/100).toFixed(1)};
+  async function facts(fen){
+    const c=new Chess(fen),r=await evalFen(fen,14),out=[`Position (FEN): ${fen}`,`To move: ${c.turn()==='w'?'White':'Black'}`,
+      `Stockfish score now (plus is good for White): ${score(r,fen)}`,`Stockfish best line from here: ${line(fen,r.pv,8).join(' ')||'none'}`];
+    const last=current(fen);
+    if(last){const b=await evalFen(last.fen,14);
+      out.push(`The move just played was ${last.san}. Before it, the score was ${score(b,last.fen)} and Stockfish preferred this line: ${line(last.fen,b.pv,8).join(' ')}. The "best line from here" above shows how ${last.san} gets answered.`)}
+    return out.join('\n');
+  }
+  async function ask(q,fen){
+    const res=await fetch(URL_,{method:'POST',headers:{'content-type':'application/json','x-goog-api-key':key()},
+      body:JSON.stringify({systemInstruction:{parts:[{text:RULES}]},contents:[{role:'user',parts:[{text:`${await facts(fen)}\n\nQuestion: ${q}`}]}]})});
+    if(!res.ok)throw new Error(res.status===429?'The free limit is used up for now.':[400,401,403].includes(res.status)?'Google did not accept that key.':'Gemini returned error '+res.status+'.');
+    const text=(await res.json()).candidates?.[0]?.content?.parts?.filter(p=>!p.thought).map(p=>p.text||'').join('').replace(/\*/g,'').trim();
+    if(!text)throw new Error('Gemini sent no answer.');
+    return text;
+  }
+  const label=()=>{$('aistate').textContent=key()?'AI answers are ON.':'AI answers are off.';$('bai').textContent=key()?'🤖 AI coach: ON':'🤖 AI coach: OFF'};
+  $('bai').onclick=()=>{$('aipanel').hidden=!$('aipanel').hidden;if(!$('aipanel').hidden)$('aipanel').scrollIntoView({block:'nearest'})};
+  $('aisave').onclick=()=>{const v=$('aikey').value.trim();if(!v)return;store.set('aikey',v);$('aikey').value='';label()};
+  $('airemove').onclick=()=>{store.set('aikey','');label()};
+  label();
+  return{on:()=>!!key(),ask};
+}
