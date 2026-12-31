@@ -599,7 +599,7 @@ function practice(i){show('play');cur=null;lineNav=null;moveList();token++;touch
         trail:[{fen:m.fen,last:prev?[prev.u.slice(0,2),prev.u.slice(2,4)]:[]},{fen:c.fen(),last:[mv.from,mv.to],san}]});
       $('say').textContent=why;
     }
-    else{m.missed=true;schedule(g,m,false);paint(m.fen);addArrow(m.best,flip);const r=a.pv.length?line(c.fen(),a.pv,4).join(' '):'';info(`✗ ${san} isn't strong enough`,[r?'Your opponent can answer: '+r:'This throws away the advantage.'],buttons())}}
+    else{m.missed=true;schedule(g,m,false);paint(m.fen);addArrow(m.best,flip);const r=a.pv.length?line(c.fen(),a.pv,4).join(' '):'';info(`✗ ${san} isn't strong enough`,[r?'Your opponent can answer: '+r:'This throws away the advantage.'],buttons());lineNav={step:d=>{if(d<0)practice(i)},token}}}
   paint(m.fen);info(title,base,buttons())}
 // after a solved puzzle: step through it with the arrows (never back past its start), or watch the best continuation
 function solved({title,lines,trail,flip,next,extra=[],decorate=()=>{}}){
@@ -789,7 +789,7 @@ function solve(g,m,goal,first){
     const buttons=[['Hint',async()=>{const r=await look();if(mineAt===token)note('Look at the piece on '+r.pv[0].slice(0,2)+'.')}],
       ['Show me this move',async()=>{spoil();const r=await look();if(mineAt!==token)return;addArrow(r.pv[0],flip);note('Best is '+line(fen,r.pv,1)[0]+'. Play it to continue.')}],
       ['Watch the whole idea',demo],['Next position',nextPuzzle],seeGame(g,m)];
-    const open=()=>{paint();info(title,['Goal: '+goal.text,head,...history],buttons);label()};
+    const open=()=>{lineNav=null;paint();info(title,['Goal: '+goal.text,head,...history],buttons);label()};
     async function tap(sq){
       const p=c.get(sq);
       if(p&&p.color===c.turn()){sel=sq;return paint({sel,targets:c.moves({square:sq,verbose:true}).map(x=>x.to)})}
@@ -814,7 +814,7 @@ function solve(g,m,goal,first){
           mark(after.fen(),mv,false);spoil();
           if(a.pv[0])addArrow(a.pv[0],flip);
           info(title,['✗ Wrong move: '+mv.san,...why,'Goal: '+goal.text],[['↻ Try again',open],...buttons]);
-          verdict('no');label();note(`Not ${mv.san}. ${why.join(' ')}`);return;
+          verdict('no');label();lineNav={step:d=>{if(d<0)open()},token};note(`Not ${mv.san}. ${why.join(' ')}`);return;
         }
         const because=`${mv.san} ${motifs(fen,uci(mv)).map(x=>x.text).join(', and ')}.`;
         const plan=a.pv.length>1?` The idea: ${line(fen,[uci(mv),...a.pv],5).join(' ')}.`:'';
