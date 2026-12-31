@@ -6,7 +6,7 @@ const RULES=`You are a friendly chess coach talking to a player rated about 1300
 Use the Stockfish lines and scores given to you as the truth. Do not invent tactics, threats or moves that are not on the board or in those lines.
 Explain the purpose: threats, hanging pieces, king safety, piece activity, pawn structure. If a move is quiet, say what it improves or prevents. If the facts given are not enough, say so.`;
 // the address of your Cloudflare Worker (see worker/worker.js). When set, visitors to the website need no key.
-const PROXY='';
+const PROXY='https://chess-coach.extinction776.workers.dev';
 export default function initAI({$,store,evalFen,line,current}){
   const key=()=>store.get('aikey','');
   const shared=()=>location.hostname.endsWith('github.io')?PROXY:'';
