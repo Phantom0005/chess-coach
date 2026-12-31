@@ -1,0 +1,59 @@
+// analysis board: set up any position, then play both sides with the engine watching
+import {Chess} from 'chess.js';
+export default function initAnalysis({$,board,info,evalFen,line,play,uci,arrows,pieceSVG,token,flipped}){
+  const START='rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
+  let cells={},turn='w',tool='move',sel=null,hist=[],at=0,best=true;
+  const load=fen=>{const [b,t]=fen.split(' ');cells={};turn=t||'w';
+    b.split('/').forEach((row,r)=>{let f=0;for(const ch of row){if(+ch){f+=+ch;continue}cells['abcdefgh'[f++]+(8-r)]={type:ch.toLowerCase(),color:ch===ch.toLowerCase()?'b':'w'}}})};
+  const fenNow=()=>{const rows=[];for(let r=8;r;r--){let s='',n=0;for(const f of 'abcdefgh'){const p=cells[f+r];if(!p){n++;continue}s+=(n||'')+(p.color==='w'?p.type.toUpperCase():p.type);n=0}rows.push(s+(n||''))}
+    const is=(sq,c,t)=>cells[sq]?.color===c&&cells[sq].type===t;
+    // castling is allowed when the king and rook still stand on their home squares
+    const castle=[['K','e1','h1','w'],['Q','e1','a1','w'],['k','e8','h8','b'],['q','e8','a8','b']].filter(([,k,r,c])=>is(k,c,'k')&&is(r,c,'r')).map(x=>x[0]).join('')||'-';
+    return `${rows.join('/')} ${turn} ${castle} - 0 1`};
+  function problem(fen){
+    const all=Object.entries(cells);
+    for(const [c,n] of [['w','White'],['b','Black']])if(all.filter(([,p])=>p.color===c&&p.type==='k').length!==1)return n+' needs exactly one king.';
+    if(all.some(([sq,p])=>p.type==='p'&&(sq[1]==='1'||sq[1]==='8')))return 'Pawns cannot stand on the first or last row.';
+    try{const p=fen.split(' ');p[1]=turn==='w'?'b':'w';if(new Chess(p.join(' '),{skipValidation:true}).inCheck())return `${turn==='w'?'Black':'White'} is in check, so it has to be their turn.`;new Chess(fen)}catch(e){return 'That position is not legal.'}
+  }
+  const palette=()=>{const el=$('palette');el.hidden=false;el.innerHTML='';
+    const add=(id,label,html)=>{const b=document.createElement('button');b.innerHTML=html;b.title=label;b.setAttribute('aria-label',label);b.dataset.tool=id;b.classList.toggle('on',tool===id);b.onclick=()=>{tool=id;sel=null;edit()};el.append(b)};
+    for(const [color,extra] of [['w',['move','Move pieces','✋']],['b',['erase','Erase','🗑']]]){
+      for(const type of 'kqrbnp')add(color+type,(color==='w'?'White ':'Black ')+{k:'king',q:'queen',r:'rook',b:'bishop',n:'knight',p:'pawn'}[type],pieceSVG({type,color}));add(...extra)}};
+  function edit(note){
+    token.bump();palette();
+    const tap=sq=>{
+      if(tool==='erase')delete cells[sq];
+      else if(tool!=='move')cells[sq]={color:tool[0],type:tool[1]};
+      else if(sel&&sel!==sq){cells[sq]=cells[sel];delete cells[sel];sel=null}
+      else sel=sel?null:cells[sq]?sq:null;
+      edit();
+    };
+    const b=board(fenNow(),flipped(),'Analysis board: set up',[note||'Pick a piece below, then tap squares. ✋ moves pieces around, 🗑 removes them.',`${turn==='w'?'White':'Black'} moves first.`],
+      [['▶ Analyze',start],[turn==='w'?'Turn: White':'Turn: Black',()=>{turn=turn==='w'?'b':'w';edit()}],['Start position',()=>{load(START);sel=null;edit()}],['Clear board',()=>{cells={};sel=null;edit()}],
+       ['Paste FEN',()=>{const f=prompt('Paste a FEN',fenNow());if(!f)return;try{new Chess(f.trim());load(f.trim());sel=null;edit()}catch{edit('That FEN is not valid.')}}]],[],tap,null,true);
+    if(sel)b.targets(sel,[]);
+    $('say').textContent='Set up a position, then press Analyze.';
+  }
+  function start(){const fen=fenNow(),bad=problem(fen);if(bad)return edit(bad);hist=[{fen,last:[]}];at=0;sel=null;view()}
+  async function view(){
+    token.bump();const mine=token.now(),{fen,last}=hist[at];$('palette').hidden=true;
+    const c=new Chess(fen);let shownBest=null,lines=['…'];
+    const go=k=>{k=Math.max(0,Math.min(hist.length-1,k));if(k!==at){at=k;sel=null;view()}};
+    const buttons=()=>[['✏ Edit position',()=>{load(fen);edit()}],[best?'💡 Best move: ON':'💡 Best move: OFF',()=>{best=!best;view()}],['↶ Back',()=>go(at-1)],['Forward ↷',()=>go(at+1)]];
+    const tap=sq=>{const p=c.get(sq);
+      if(p&&p.color===c.turn()){sel=sq;return draw().targets(sq,c.moves({square:sq,verbose:true}).map(x=>x.to))}
+      const m=sel&&c.moves({square:sel,verbose:true}).find(x=>x.to===sq);if(!m)return;
+      const d=new Chess(fen);play(d,uci(m));hist.length=at+1;hist.push({fen:d.fen(),last:[m.from,m.to],san:m.san});at++;sel=null;view()};
+    const draw=()=>board(fen,flipped(),'Analysis board',[...lines,hist.slice(1,at+1).map(h=>h.san).join(' ')||'Move either side.'],buttons(),last,tap,best?shownBest:null);
+    draw();arrows(d=>go(at+d),first=>go(first?0:hist.length-1));
+    $('say').textContent='Play moves for both sides and I will show you what the engine thinks.';
+    if(c.isGameOver()){lines=[c.isCheckmate()?'Checkmate.':'Draw.'];return draw()}
+    try{const r=await evalFen(fen,14);if(mine!==token.now())return;
+      shownBest=r.pv[0];const cp=r.cp*(c.turn()==='w'?1:-1);
+      const score=r.mate!==undefined&&r.mate!==0?'Mate in '+Math.abs(r.mate):(cp>0?'+':'')+(cp/100).toFixed(1);
+      lines=[`Evaluation: ${score}`,best?'Best line: '+line(fen,r.pv,6).join(' '):'Best move hidden. Try to find it.'];draw();
+    }catch(e){lines=[e.message];draw()}
+  }
+  return{open(fen){load(fen||START);tool='move';sel=null;edit()}};
+}

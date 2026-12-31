@@ -1,3 +1,4 @@
+import initAnalysis from './analysis.js';
 import {teach,idea,problem} from './teach.js';
 import {Chess} from 'chess.js';
 import {initTheory} from './theory.js';
@@ -412,7 +413,7 @@ for(const t of ['pointerdown','keydown'])addEventListener(t,()=>{try{audio||=new
 // a soft click for a move, a lower knock for a capture; silent when jumping around
 function moveSound(before,c){
   if(muted||!audio||audio.state!=='running'||!before)return;
-  const a=new Chess(before).board().flat(),z=c.board().flat();
+  const a=new Chess(before,{skipValidation:true}).board().flat(),z=c.board().flat();
   let changed=0;for(let i=0;i<64;i++)if((a[i]?.color+a[i]?.type)!==(z[i]?.color+z[i]?.type))changed++;
   if(!changed||changed>4)return;
   const took=a.filter(Boolean).length>z.filter(Boolean).length,o=audio.createOscillator(),g=audio.createGain(),t=audio.currentTime;
@@ -423,12 +424,12 @@ function moveSound(before,c){
 function drawBoard(fen,flip,opts={}){
   const {sel,targets=[],last=[],onTap}=opts;
   if(!replaying){lastDraw=[fen,flip,opts];overlays=[]}
-  const c=new Chess(fen),el=$('board');el.innerHTML='';tapper=onTap;
+  const c=new Chess(fen,{skipValidation:true}),el=$('board');el.innerHTML='';if(!opts.editing&&$('palette'))$('palette').hidden=true;tapper=onTap;
   moveSound(boardFen,c);
   if(fen!==boardFen&&$('say'))$('say').textContent='Ask me anything about this position.';
   boardFen=fen;boardFlip=flip;
   flip=flip!==userFlip;
-  const checked=c.inCheck()?c.board().flat().find(p=>p&&p.type==='k'&&p.color===c.turn()).square:null;
+  const checked=!opts.editing&&c.inCheck()?c.board().flat().find(p=>p&&p.type==='k'&&p.color===c.turn()).square:null;
   for(let r=0;r<8;r++)for(let f=0;f<8;f++){
     const rank=flip?r+1:8-r,file='abcdefgh'[flip?7-f:f],sq=file+rank,p=c.get(sq);
     const d=document.createElement('button');
@@ -442,7 +443,7 @@ function drawBoard(fen,flip,opts={}){
   }
   slide(c,flip);
   drawMine();
-  evalBar(fen,flip);
+  if(!opts.editing)evalBar(fen,flip);else{barFen=null;$('evalbar').classList.add('off')}
 }
 let barFen;
 const barCache=new Map();
@@ -468,6 +469,7 @@ let view='games',cur=null,queue=[];
 let tab='games',picked='';
 function show(v){
   if(v==='play'){view='play';return}
+  if(v==='analysis'){$('theory').hidden=$('games').hidden=$('mistakes').hidden=true;document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.v===v));tab=v;view='play';cur=null;moveList();analysis.open(boardFen);return}
   view=tab=v;$('theory').hidden=v!=='theory';if(v==='theory'){$('games').hidden=$('mistakes').hidden=true;document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.v===v));theory.menu();return}$('games').hidden=v!=='games';$('mistakes').hidden=v!=='mistakes';
   document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.v===v));refresh()}
 function refresh(){listGames();listMistakes()}
@@ -586,7 +588,7 @@ function review(g,i){show('play');cur={g,i};lineNav=null;
   const fen=i<g.moves.length?g.moves[i].fen:g.end,prev=g.moves[i-1],mis=g.mistakes.find(m=>m.i===i-1);
   const hints=store.get('bestArrow',false),nextBest=g.best?.[i];
   explore(fen,g.color==='b',`vs ${g.opp}, ${date(g.time)}`,[prev?`${Math.ceil(i/2)}${prev.color==='w'?'.':'...'} ${prev.san}${g.tags?' ('+g.tags[i-1]+')':''}`:'Start of the game',],
-    [[hints?'💡 Hide best move':'💡 Show best move',()=>{store.set('bestArrow',!hints);review(g,i)}],['◀ Back',()=>review(g,Math.max(0,i-1))],['Next ▶',()=>review(g,Math.min(g.moves.length,i+1))],
+    [[hints?'💡 Best move: ON':'💡 Best move: OFF',()=>{store.set('bestArrow',!hints);review(g,i)}],['◀ Back',()=>review(g,Math.max(0,i-1))],['Next ▶',()=>review(g,Math.min(g.moves.length,i+1))],
      ['Next mistake',()=>{const n=g.mistakes.find(m=>m.i+1>i);if(n)review(g,n.i+1)}],
      ...(prev&&g.tags&&['Inaccuracy','Mistake','Miss','Blunder'].includes(g.tags[i-1])?[['Show best line',()=>bestLine(g,i)]]:[]),
      ...(mis?[['Retry this',()=>{queue=g.mistakes.map(m=>({g,m}));practice(g.mistakes.indexOf(mis))}]]:[])],prev?[prev.u.slice(0,2),prev.u.slice(2,4)]:[],[],hints?nextBest||null:prev&&g.best&&g.best[i-1]!==prev.u?g.best[i-1]:null,prev&&g.tags?[prev.u.slice(2,4),g.tags[i-1]]:null);
@@ -881,7 +883,7 @@ $('gsearch').oninput=listGames;
 document.addEventListener('keydown',e=>{
   if(e.ctrlKey||e.altKey||e.metaKey||/INPUT|SELECT|TEXTAREA|BUTTON/.test(e.target.tagName))return;
   if(e.key==='f')return flipBoard();
-  if(e.key==='b')return [...$('pbtns').children].find(b=>/best move/.test(b.textContent))?.click();
+  if(e.key==='b')return [...$('pbtns').children].find(b=>/best move/i.test(b.textContent))?.click();
   const press=re=>[...$('pbtns').children].find(b=>re.test(b.textContent))?.click();
   if(e.key==='n')return press(/Next puzzle|Next position/);
   if(e.key==='r')return press(/Try again|Do it again|Retry/);
@@ -922,11 +924,14 @@ const theory=initTheory({$,store,explore,info,evalFen,line,play,uci,
   clearSide:()=>{if(cur){$('side').dataset.flip=cur.g.color==='b'?'1':'0'}cur=null;lineNav=null;$('moves').innerHTML='';$('graph').hidden=true},
   arrows:(fn,jump)=>{lineNav={step:fn,jump,token}},
   arrow:(u,flip)=>addArrow(u,flip),
-  board:(fen,flip,title,lines,buttons,last,tap,arrow)=>{
-    drawBoard(fen,flip,{last,onTap:tap});addArrow(arrow,flip);info(title,lines,buttons);
-    return{targets:(sel,targets)=>{drawBoard(fen,flip,{last,onTap:tap,sel,targets})}};
+  board:(fen,flip,title,lines,buttons,last,tap,arrow,editing)=>{
+    drawBoard(fen,flip,{last,onTap:tap,editing});addArrow(arrow,flip);info(title,lines,buttons);
+    return{targets:(sel,targets)=>{drawBoard(fen,flip,{last,onTap:tap,sel,targets,editing})}};
   }
 });
+const analysis=initAnalysis({$,info,evalFen,line,play,uci,pieceSVG,token:{bump:()=>++token,now:()=>token},arrows:(fn,jump)=>{lineNav={step:fn,jump,token}},flipped:()=>false,
+  board:(fen,flip,title,lines,buttons,last,tap,arrow,editing)=>{show('play');cur=null;drawBoard(fen,flip,{last,onTap:tap,editing});addArrow(arrow,flip);info(title,lines,buttons);
+    return{targets:(sel,targets)=>drawBoard(fen,flip,{last,onTap:tap,sel,targets,editing})}}});
 document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>show(b.dataset.v));
 $('phase').onchange=listMistakes;
 let ratingId=0,ratingTimer;
