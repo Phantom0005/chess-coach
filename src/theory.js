@@ -132,5 +132,5 @@ export function initTheory(app){
   }
   $('tsearch').oninput=list;
   function menu(){list();open(FAMILIES[0]);$('say').textContent='Pick an opening on the left, then a variation under the board.'}
-  return{forGame,list,menu,spar:(fen,side,last)=>{bar(null);spar(fen,side,last)}};
+  return{name:sans=>detect(sans)?.f.name||'',forGame,list,menu,spar:(fen,side,last)=>{bar(null);spar(fen,side,last)}};
 }

@@ -370,24 +370,49 @@ function slide(c,flip){
 }
 function addArrow(u,flip){
   if(!u)return;
+  if(!replaying)overlays.push(()=>addArrow(u,flip));
+  flip=flip!==userFlip;
   const xy=s=>{const f=s.charCodeAt(0)-97,r=+s[1]-1;return flip?[7-f+.5,r+.5]:[f+.5,7-r+.5]};
   const [x1,y1]=xy(u.slice(0,2)),[x2,y2]=xy(u.slice(2,4)),a=Math.atan2(y2-y1,x2-x1),c=Math.cos(a),s=Math.sin(a);
   const bx=x2-c*.45,by=y2-s*.45;
   $('board').insertAdjacentHTML('beforeend',`<svg class="arrow" viewBox="0 0 8 8" aria-label="Best move: ${u.slice(0,2)} to ${u.slice(2,4)}"><g fill="#29c5ff" stroke="#29c5ff"><line x1="${x1}" y1="${y1}" x2="${bx}" y2="${by}" stroke-width=".18" stroke-linecap="round"/><polygon stroke="none" points="${x2},${y2} ${bx-s*.3},${by+c*.3} ${bx+s*.3},${by-c*.3}"/></g></svg>`);
 }
 function addBadge(badge){
-  if(!badge)return;const [sq,tag]=badge,[symbol,color]=TAGS[tag];
+  if(!badge)return;if(!replaying)overlays.push(()=>addBadge(badge));const [sq,tag]=badge,[symbol,color]=TAGS[tag];
   const b=document.createElement('b');b.className='badge onboard';b.style.background=color;b.textContent=symbol;b.title=tag+' move';b.setAttribute('aria-label',tag+' move');
   $('board').querySelector(`[data-sq=${sq}]`).append(b);
 }
-function drawBoard(fen,flip,{sel,targets=[],last=[],onTap}={}){
+let userFlip=false,lastDraw=null,overlays=[],replaying=false;
+function flipBoard(){
+  if(!lastDraw)return;userFlip=!userFlip;replaying=true;shownBoard=null;
+  drawBoard(...lastDraw);overlays.forEach(f=>f());replaying=false;
+}
+let muted=store.get('muted',false),audio=null;
+for(const t of ['pointerdown','keydown'])addEventListener(t,()=>{try{audio||=new AudioContext();if(audio.state==='suspended')audio.resume()}catch{}},{capture:true});
+// a soft click for a move, a lower knock for a capture; silent when jumping around
+function moveSound(before,c){
+  if(muted||!audio||audio.state!=='running'||!before)return;
+  const a=new Chess(before).board().flat(),z=c.board().flat();
+  let changed=0;for(let i=0;i<64;i++)if((a[i]?.color+a[i]?.type)!==(z[i]?.color+z[i]?.type))changed++;
+  if(!changed||changed>4)return;
+  const took=a.filter(Boolean).length>z.filter(Boolean).length,o=audio.createOscillator(),g=audio.createGain(),t=audio.currentTime;
+  o.type='triangle';o.frequency.setValueAtTime(took?190:420,t);o.frequency.exponentialRampToValueAtTime(took?70:160,t+.08);
+  g.gain.setValueAtTime(took?.35:.2,t);g.gain.exponentialRampToValueAtTime(.001,t+.11);
+  o.connect(g).connect(audio.destination);o.start(t);o.stop(t+.12);
+}
+function drawBoard(fen,flip,opts={}){
+  const {sel,targets=[],last=[],onTap}=opts;
+  if(!replaying){lastDraw=[fen,flip,opts];overlays=[]}
   const c=new Chess(fen),el=$('board');el.innerHTML='';tapper=onTap;
+  moveSound(boardFen,c);
   if(fen!==boardFen&&$('say'))$('say').textContent='Ask me anything about this position.';
   boardFen=fen;boardFlip=flip;
+  flip=flip!==userFlip;
+  const checked=c.inCheck()?c.board().flat().find(p=>p&&p.type==='k'&&p.color===c.turn()).square:null;
   for(let r=0;r<8;r++)for(let f=0;f<8;f++){
     const rank=flip?r+1:8-r,file='abcdefgh'[flip?7-f:f],sq=file+rank,p=c.get(sq);
     const d=document.createElement('button');
-    d.className='sq '+(('abcdefgh'.indexOf(file)+rank)%2?'dark':'light')+(sq===sel?' sel':'')+(last.includes(sq)?' last':'')+(targets.includes(sq)?' target':'');
+    d.className='sq '+(('abcdefgh'.indexOf(file)+rank)%2?'dark':'light')+(sq===sel?' sel':'')+(last.includes(sq)?' last':'')+(targets.includes(sq)?' target':'')+(sq===checked?' check':'');
     d.dataset.sq=sq;d.setAttribute('aria-label',sq+(p?' '+(p.color==='w'?'white ':'black ')+NAME[p.type]:''));
     if(p)d.innerHTML=pieceSVG(p);
     if(r===7)d.insertAdjacentHTML('beforeend',`<i class="f">${file}</i>`);
@@ -427,10 +452,12 @@ function show(v){
 function refresh(){listGames();listMistakes()}
 function row(title,sub,fn,tag){const b=document.createElement('button');b.className='row '+(tag||'')+(title+sub===picked?' picked':'');const a=document.createElement('b'),s=document.createElement('small');a.textContent=title;s.textContent=sub;b.append(a,s);b.onclick=()=>{touched=true;picked=title+sub;fn();refresh();if(innerWidth<760)$('play').scrollIntoView()};return b}
 function listGames(){const el=$('gamelist');el.innerHTML='';
-  for(const g of sorted())el.append(row(`${g.result} vs ${g.opp} (${g.oppR})`,`${date(g.time)} · ${g.kind} · ${g.color==='w'?'White':'Black'} · ${g.mistakes.length} to review`,()=>review(g,0),g.result.toLowerCase()));
+  const find=$('gsearch').value.trim().toLowerCase();
+  for(const g of sorted().filter(g=>!find||`${g.result} ${g.opp} ${g.kind} ${date(g.time)} ${theory.name(g.moves.map(m=>m.san))} ${g.color==='w'?'white':'black'}`.toLowerCase().includes(find)))el.append(row(`${g.result} vs ${g.opp} (${g.oppR})`,`${theory.name(g.moves.map(m=>m.san))||g.kind} · ${date(g.time)} · ${g.color==='w'?'White':'Black'} · ${g.mistakes.length} to review`,()=>review(g,0),g.result.toLowerCase()));
   if(!el.children.length)el.textContent='No games of this type yet. Press "Analyze my games".'}
 function allMistakes(){const ph=$('phase').value;return sorted().flatMap(g=>g.mistakes.map(m=>({g,m}))).filter(x=>ph==='All'||x.m.phase===ph)}
 function listMistakes(){const el=$('mistakelist');el.innerHTML='';const all=allMistakes();
+  $('score').textContent=all.length?`Solved ${all.filter(x=>x.m.solved).length} of ${all.length} · streak ${store.get('streak',0)} (best ${store.get('best',0)})`:'';
   all.forEach((x,i)=>el.append(row(`${x.m.solved?'✓ ':''}${x.m.label}: move ${x.m.num}, you played ${x.m.san}`,`${date(x.g.time)} vs ${x.g.opp} · ${x.m.phase}`,()=>{queue=all;practice(i)},x.m.solved?'won':'lost')));
   if(!all.length)el.textContent='Nothing here yet.'}
 function info(title,lines,buttons){$('ptitle').textContent=title;const t=$('ptext');t.innerHTML='';for(const l of lines){const p=document.createElement('p');p.textContent=l;t.append(p)}
@@ -632,7 +659,7 @@ async function freePractice(){
     }
     if(!pick){pick=pool[0];r=await evalFen(pick.m.fen,DEPTH+2);if(mine!==token)return;goal={type:'defend',moves:2,text:'Stay out of trouble. There is nothing to win here, only a better move than yours.'};level='hard'}
   }catch(e){return info('Free practice',[e.message],[['Try another',freePractice]])}
-  goal.level=level;
+  goal.level=level;goal.dirty=goal.counted=false;
   lastFree=pick.m;solve(pick.g,pick.m,goal,r);
 }
 function solve(g,m,goal,first){
@@ -649,6 +676,7 @@ function solve(g,m,goal,first){
     return `${trade(m.fen,fen,side)}${net>0?` That is ${net} point${net>1?'s':''} of material gained.`:''}${why.length?' Also, '+why.join(', and ')+'.':''} The engine now says ${edge(cp)}${cp>=300?', which is winning':cp>=150?', clearly better':cp>=50?', a bit better':cp>-50?', about even':', still worse, but better than what happened in the game'}.`;
   };
   const over=(trail,history,cp,head)=>{
+    if(!goal.dirty&&!goal.counted){goal.counted=true;const n=store.get('streak',0)+1;store.set('streak',n);store.set('best',Math.max(n,store.get('best',0)));listMistakes()}
     const fen=trail[trail.length-1].fen,t=reward(fen,cp);
     solved({title:head,lines:['Goal: '+goal.text,...history,t],trail,flip,decorate:label,next:['Next puzzle ▶',freePractice],
       extra:[['↻ Do it again',()=>solve(g,m,goal,first)],['Keep playing vs computer',()=>theory.spar(fen,side,trail[trail.length-1].last)],['See the game',()=>review(g,m.i+1)]]});
@@ -660,8 +688,10 @@ function solve(g,m,goal,first){
     sq.classList.add(ok?'yes':'no');b.className='badge onboard';b.style.background=ok?'#3fa34d':'#e23b3b';b.textContent=ok?'✓':'✗';b.setAttribute('aria-label',ok?'Correct move':'Wrong move');sq.append(b);
   };
   const verdict=c=>{$('ptext').firstElementChild.className='verdict '+c};
+  const spoil=()=>{goal.dirty=true;store.set('streak',0);listMistakes()};
   // watch the whole idea, then see what it was worth
   const demo=async()=>{
+    spoil();
     const at=++token,steps=walk(m.fen,first.pv,Math.min(16,goal.moves*2));
     const stop=[['Now you try',()=>solve(g,m,goal,first)],['Next position',freePractice]];
     const said=[];
@@ -680,7 +710,7 @@ function solve(g,m,goal,first){
     const paint=(extra={})=>draw(fen,{last,onTap:tap,...extra});
     const mineAt=token,look=()=>best||evalFen(fen,DEPTH+2);
     const buttons=[['Hint',async()=>{const r=await look();if(mineAt===token)note('Look at the piece on '+r.pv[0].slice(0,2)+'.')}],
-      ['Show me this move',async()=>{const r=await look();if(mineAt!==token)return;addArrow(r.pv[0],flip);note('Best is '+line(fen,r.pv,1)[0]+'. Play it to continue.')}],
+      ['Show me this move',async()=>{spoil();const r=await look();if(mineAt!==token)return;addArrow(r.pv[0],flip);note('Best is '+line(fen,r.pv,1)[0]+'. Play it to continue.')}],
       ['Watch the whole idea',demo],['Next position',freePractice],['See the game',()=>review(g,m.i+1)]];
     const open=()=>{paint();info(title,['Goal: '+goal.text,head,...history],buttons);label()};
     async function tap(sq){
@@ -704,7 +734,7 @@ function solve(g,m,goal,first){
           if(reply.length>1)why.push('How it goes: '+[mv.san,...reply].join(' ')+'.');
           if(goal.type==='material')why.push('It lets the chance to win material slip.');
           why.push(`Your score drops from ${edge(r.cp)} to ${edge(cp)}.`);
-          mark(after.fen(),mv,false);
+          mark(after.fen(),mv,false);spoil();
           if(a.pv[0])addArrow(a.pv[0],flip);
           info(title,['✗ Wrong move: '+mv.san,...why,'Goal: '+goal.text],[['↻ Try again',open],...buttons]);
           verdict('no');label();note(`Not ${mv.san}. ${why.join(' ')}`);return;
@@ -740,6 +770,25 @@ function solve(g,m,goal,first){
   step(m.fen,0,prev?[prev.u.slice(0,2),prev.u.slice(2,4)]:[],[],first);
 }
 $('free').onclick=freePractice;
+// buttons under the board
+const jumpTo=i=>{if(cur){touched=true;review(cur.g,Math.max(0,Math.min(cur.g.moves.length,i)))}};
+$('tfirst').onclick=()=>jumpTo(0);$('tlast').onclick=()=>jumpTo(1e4);
+const arrowKey=key=>document.body.dispatchEvent(new KeyboardEvent('keydown',{key,bubbles:true}));
+$('tprev').onclick=()=>arrowKey('ArrowLeft');$('tnext').onclick=()=>arrowKey('ArrowRight');
+$('tflip').onclick=flipBoard;
+const soundLabel=()=>{$('tsound').textContent=muted?'🔇':'🔊'};
+$('tsound').onclick=()=>{muted=!muted;store.set('muted',muted);soundLabel()};soundLabel();
+const flash=(b,t)=>{const was=b.textContent;b.textContent=t;setTimeout(()=>b.textContent=was,1200)};
+$('tfen').onclick=e=>navigator.clipboard?.writeText(boardFen).then(()=>flash(e.target,'Copied ✓'),()=>flash(e.target,'Could not copy'));
+$('tsite').onclick=()=>{const id=cur?.g.id;if(id?.startsWith('https://www.chess.com/'))window.open(id,'_blank','noopener');else flash($('tsite'),'Open a game first')};
+$('gsearch').oninput=listGames;
+document.addEventListener('keydown',e=>{
+  if(e.ctrlKey||e.altKey||e.metaKey||/INPUT|SELECT|TEXTAREA|BUTTON/.test(e.target.tagName))return;
+  if(e.key==='f')return flipBoard();
+  if(e.key===' '||e.key==='Enter'){const b=[...$('pbtns').children].find(b=>/Next puzzle|Next position|Continue|Next ▶/.test(b.textContent));if(b){e.preventDefault();b.click()}}
+});
+// so Space works right after clicking a button
+document.addEventListener('click',e=>e.target.closest?.('#pbtns button,#tools button,.sq')?.blur());
 // replace the misspelled name saved by earlier versions, and drop that account's games
 if(user.toLowerCase()==='aberrantkage05'){user='AbberantKage05';games={};store.set('user',user);store.set('games',games)}
 $('user').value=user;
@@ -757,11 +806,11 @@ $('go').onclick=async()=>{
     if(!list.length)throw new Error('No games of that type found.');
     let n=0;
     for(const g of list){n++;if(games[g.url]?.v===3){games[g.url].tc=g.time_control;save();continue}
-      const r=await analyze(g,name,(i,t)=>$('status').textContent=`Analyzing game ${n} of ${list.length} (move ${Math.ceil(i/2)} of ${Math.ceil(t/2)})…`);
+      const r=await analyze(g,name,(i,t)=>($('progress').hidden=false,$('progress').value=(n-1+i/t)/list.length,$('status').textContent=`Analyzing game ${n} of ${list.length} (move ${Math.ceil(i/2)} of ${Math.ceil(t/2)})…`));
       if(!r)break;for(const x of r.mistakes)x.solved=!!games[g.url]?.mistakes.find(o=>o.i===x.i)?.solved;games[g.url]=r;save();refresh();if(!touched&&sorted()[0])review(sorted()[0],0)}
     $('status').textContent=stop?'Stopped. Finished games are saved.':'Done. Open "Practice" to retry your mistakes.';
   }catch(e){$('status').textContent=e instanceof TypeError&&/fetch/i.test(e.message)?'Could not reach chess.com. Check your internet connection.':e.message}
-  busy=false;$('go').textContent='Analyze my games';refresh();if(!touched&&sorted()[0])review(sorted()[0],0);
+  busy=false;$('progress').hidden=true;$('go').textContent='Analyze my games';refresh();if(!touched&&sorted()[0])review(sorted()[0],0);
   if(again){again=false;$('go').onclick()}
 };
 let tokenHook;
@@ -814,7 +863,7 @@ function suggest(){
   box.hidden=!hits.length;
 }
 function auto(){if(!$('user').value.trim())return;touched=false;if(busy){stop=true;again=true}else $('go').onclick()}
-$('user').onchange=()=>{clearTimeout(ratingTimer);showRating();auto()};$('count').onchange=auto;
+$('user').onchange=()=>{clearTimeout(ratingTimer);showRating();auto()};$('count').value=store.get('count','10');$('count').onchange=()=>{store.set('count',$('count').value);auto()};
 function welcome(){view=tab;cur=null;moveList();explore(new Chess().fen(),false,'Try any move',['Tap or drag a piece. Your games load in the list by themselves.'],[])}
 $('ask').onsubmit=askProfessor;
 show('games');welcome();showRating();auto();
