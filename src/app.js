@@ -494,7 +494,9 @@ function info(title,lines,buttons){$('ptitle').textContent=title;const t=$('ptex
 let token=0;
 function explore(fen,flip,title,lines,buttons,last=[],history=[],arrow,badge){
   const id=++token;let sel=null;
-  const paint=(extra={})=>{drawBoard(fen,flip,{last,onTap:tap,...extra});addArrow(arrow,flip);addBadge(badge)};
+  let best=null;
+  const hints=()=>store.get('bestArrow',false);
+  const paint=(extra={})=>{drawBoard(fen,flip,{last,onTap:tap,...extra});addArrow(history.length&&hints()?best:arrow,flip);addBadge(badge)};
   // after trying your own moves, Back undoes one of them instead of jumping to the game
   const undo=history[history.length-1];
   const side=undo?[['◀ Back one move',undo],[cur?'⮐ Back to game':'⮐ Start over',cur?()=>review(cur.g,cur.i):history[0]]]:null;
@@ -507,7 +509,7 @@ function explore(fen,flip,title,lines,buttons,last=[],history=[],arrow,badge){
     const back=()=>explore(fen,flip,title,lines,buttons,last,history,arrow,badge);
     explore(next,flip,'You tried '+san,['Checking with the engine…'],buttons,[mv.from,mv.to],[...history,back]);
     const mine=token;
-    evalFen(fen).then(r=>{if(mine===token&&r.pv[0]&&r.pv[0]!==uci(mv))addArrow(r.pv[0],flip)}).catch(()=>{});
+    evalFen(fen).then(r=>{if(mine===token&&!hints()&&r.pv[0]&&r.pv[0]!==uci(mv))addArrow(r.pv[0],flip)}).catch(()=>{});
     evalFen(next).then(r=>{if(mine!==token)return;
       const white=(next.split(' ')[1]==='w'?r.cp:-r.cp)/100;
       const score=c.isCheckmate()?'Checkmate!':c.isDraw()?'This is a draw.':Math.abs(white)>90?`${white>0?'White':'Black'} has a forced checkmate.`:Math.abs(white)<.5?'The position is about equal.':`${white>0?'White':'Black'} is better by about ${Math.abs(white).toFixed(1)} pawns.`;
@@ -515,7 +517,10 @@ function explore(fen,flip,title,lines,buttons,last=[],history=[],arrow,badge){
       $('ptext').innerHTML='';for(const t of [score,reply.length?'Best continuation: '+reply.join(' '):'']){const e=document.createElement('p');e.textContent=t;$('ptext').append(e)}
     }).catch(e=>{if(mine===token)$('ptext').textContent=e.message});
   }
-  paint();info(title,lines,side||buttons);
+  // on your own side line the best-move switch stays, for whoever is to move here
+  const showBest=async()=>{if(!hints())return;try{const r=await evalFen(fen);if(id!==token||!hints())return;best=r.pv[0];paint(sel?{sel,targets:new Chess(fen).moves({square:sel,verbose:true}).map(x=>x.to)}:{})}catch{}};
+  const toggle=()=>[hints()?'💡 Best move: ON':'💡 Best move: OFF',()=>{store.set('bestArrow',!hints());const b=[...$('pbtns').children].find(x=>/best move/i.test(x.textContent));if(b)b.textContent=toggle()[0];paint();showBest()}];
+  paint();info(title,lines,side?[toggle(),...side]:buttons);showBest();
   if(undo)lineNav={step:d=>{if(d<0)undo()},token:id};
 }
 document.addEventListener('keydown',e=>{
