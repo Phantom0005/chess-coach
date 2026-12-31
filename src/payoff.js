@@ -17,10 +17,10 @@ export function findGoal(fen,r){
     const next=steps[i+1];
     const rest=bal.slice(i,i+5),keep=Math.min(...rest);
     const settled=next?(!next.loud||(bal[i+2]!==undefined&&bal[i+2]>=1)):true;
-    if(bal[i]>=1&&keep>=1&&settled&&r.cp>=50&&(rest.length>=3||!next))
+    if(bal[i]>=1&&keep>=1&&settled&&r.cp>=100&&(rest.length>=3||!next))
       return{type:'material',points:keep,moves:i/2+1,text:`Win material: end up at least ${keep} point${keep>1?'s':''} ahead of where you are now.`};
   }
-  if(r.cp>=150)return{type:'position',moves:3,text:`Get a clearly better position (about +${(r.cp/100).toFixed(1)}).`};
+  if(r.cp>=100)return{type:'position',moves:1,text:`Get a clearly better position (about +${(r.cp/100).toFixed(1)}).`};
   return null;
 }
 // "you won a knight, you gave up a pawn"

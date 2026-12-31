@@ -689,7 +689,9 @@ function solved({title,lines,trail,flip,next,extra=[],decorate=()=>{}}){
 const standing=cp=>cp>=9000?'You have a forced checkmate.':cp<=-9000?'They have a forced checkmate.':`Position now: ${cp>=0?'+':'−'}${Math.abs(cp/100).toFixed(1)} for you, ${cp>=300?'you are winning':cp>=150?'you are clearly better':cp>=50?'you are a bit better':cp>-50?'about even':cp>-150?'they are a bit better':'they are clearly better'}.`;
 // free practice: a random spot where you missed something worth having, played out until you get it
 let reviewing=false,fetching=null;
-const MAXMOVES=8;
+const MAXMOVES=5;
+// does the engine line win material that stays won, within your next two moves?
+function pending(fen,pv,side,start){const b=walk(fen,pv,5).map(x=>balance(x.fen,side)-start);return[1,3].some(i=>b[i]>=1&&(b[i+1]??b[i])>=1)}
 // spaced repetition: a solved position comes back after 1, 3, 7, 21 then 60 days; a missed one tomorrow
 const GAPS=[1,3,7,21,60];
 const dayStart=days=>{const d=new Date();d.setHours(0,0,0,0);d.setDate(d.getDate()+days);return d.getTime()};
@@ -882,7 +884,8 @@ function solve(g,m,goal,first){
         if(after.isGameOver())return end(mineTrail,cp,hist);
         const next=walk(after.fen(),a.pv,2),net=balance(after.fen(),side)-startBal;
         // collected: the gain is on the board and their best reply is not another capture
-        const got=goal.type==='material'?net>=goal.points&&!next[0]?.loud:goal.type==='mate'?false:done>=goal.moves&&!next[0]?.loud;
+        // keep going only while you are clearly ahead (+1) and there is still material to collect; mates play to the end
+        const collected=net>=1&&!next[0]?.loud,got=goal.type!=='mate'&&(collected||cp<100||!pending(after.fen(),a.pv,side,startBal));
         if(got)return end(mineTrail,cp,hist);
         note('Correct! Watch my reply…');
         const om=next[0].m,f2=next[0].fen,l2=[om.from,om.to],h2=[...hist,`They played ${om.san}`];
