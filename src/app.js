@@ -299,7 +299,8 @@ async function analyze(g,name,progress){
     progress(i,hist.length);
     ev.push(await evalFen(i<hist.length?hist[i].before:rec.end));
   }
-  rec.v=2;rec.tags=classify(hist,ev);
+  rec.v=3;rec.evals=ev.map((r,i)=>(new Chess(i<hist.length?hist[i].before:rec.end).turn()==='w'?1:-1)*r.cp);
+  rec.tags=classify(hist,ev);
   rec.best=hist.map((m,i)=>ev[i].pv[0]);
   rec.notes=hist.map((m,i)=>coachNote(m,rec.tags[i],ev[i],ev[i+1]));
   hist.forEach((m,i)=>{
@@ -467,8 +468,30 @@ document.addEventListener('keydown',e=>{
   if(to===undefined)return;
   e.preventDefault();touched=true;review(cur.g,Math.max(0,Math.min(n,to)));
 });
+// game-long evaluation graph; click or drag on it to jump to that position
+const BADS=['Inaccuracy','Mistake','Miss','Blunder'];
+function timeline(g,i){
+  const box=$('graph');box.innerHTML='';box.hidden=!g;if(!g)return;
+  if(!g.evals){box.textContent='Press "Analyze my games" to see the evaluation graph.';return}
+  const n=g.evals.length-1||1,flip=g.color==='b',H=100,W=1000;
+  const x=k=>k/n*W,y=k=>{const w=win(g.evals[k]);return flip?w:H-w};
+  const base=flip?0:H,pts=g.evals.map((v,k)=>`${x(k).toFixed(1)},${y(k).toFixed(1)}`).join(' ');
+  box.innerHTML=`<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="Evaluation over the game"><polygon points="0,${base} ${pts} ${W},${base}" fill="#f4f1e8"/><line x1="0" x2="${W}" y1="50" y2="50" stroke="#8a8a8a" stroke-width="1" vector-effect="non-scaling-stroke"/><line x1="${x(i)}" x2="${x(i)}" y1="0" y2="${H}" stroke="#d9a93a" stroke-width="2" vector-effect="non-scaling-stroke"/></svg>`;
+  // dots mark your own slips and best finds, placed on the position right after the move
+  const dots=g.moves.map((m,k)=>k).filter(k=>g.moves[k].color===g.color&&[...BADS,'Great','Brilliant'].includes(g.tags[k]));
+  for(const k of dots){const d=document.createElement('i');d.style.left=k<n?(k+1)/n*100+'%':'100%';d.style.top=y(k+1)+'%';d.style.background=TAGS[g.tags[k]][1];d.title=`${Math.floor(k/2)+1}. ${g.moves[k].san} (${g.tags[k]})`;box.append(d)}
+  const pick=e=>{
+    const r=box.getBoundingClientRect(),at=Math.max(0,Math.min(1,(e.clientX-r.left)/r.width))*n;
+    const near=dots.map(k=>k+1).find(k=>Math.abs(k-at)*r.width/n<9);
+    const k=near??Math.round(at);touched=true;if(!cur||cur.g!==g||cur.i!==k||lineNav)review(g,k);
+  };
+  box.onpointerdown=e=>{e.preventDefault();scrub=pick;pick(e)};
+}
+let scrub=null;
+document.addEventListener('pointermove',e=>{if(scrub)scrub(e)});
+for(const t of ['pointerup','pointercancel'])document.addEventListener(t,()=>{scrub=null});
 function moveList(g,i){
-  const el=$('moves');el.innerHTML='';if(!g)return;
+  const el=$('moves');el.innerHTML='';timeline(g,i);if(!g)return;
   $('say').textContent=!g.notes?'Press "Analyze my games" and I will walk you through this one.':i?g.notes[i-1]:'Hi, I\'m the Professor! Press the right arrow key and I\'ll explain each move as we go.';
   if(!g.tags){el.textContent='Press "Analyze my games" to rate this game\'s moves.';return}
   const sum=document.createElement('div');sum.className='sum';
@@ -556,7 +579,7 @@ $('go').onclick=async()=>{
     const list=await fetchGames(name,+$('count').value);
     if(!list.length)throw new Error('No games of that type found.');
     let n=0;
-    for(const g of list){n++;if(games[g.url]?.v===2){games[g.url].tc=g.time_control;save();continue}
+    for(const g of list){n++;if(games[g.url]?.v===3){games[g.url].tc=g.time_control;save();continue}
       const r=await analyze(g,name,(i,t)=>$('status').textContent=`Analyzing game ${n} of ${list.length} (move ${Math.ceil(i/2)} of ${Math.ceil(t/2)})…`);
       if(!r)break;for(const x of r.mistakes)x.solved=!!games[g.url]?.mistakes.find(o=>o.i===x.i)?.solved;games[g.url]=r;save();refresh();if(!touched&&sorted()[0])review(sorted()[0],0)}
     $('status').textContent=stop?'Stopped. Finished games are saved.':'Done. Open "Practice" to retry your mistakes.';
