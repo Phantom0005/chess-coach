@@ -605,6 +605,12 @@ function solve(g,m,goal,first){
     info(head,['Goal: '+goal.text,...history,t],[['Next position',freePractice],['↻ Do it again',()=>solve(g,m,goal,first)],['Keep playing vs computer',()=>theory.spar(fen,side,last)],['See the game',()=>review(g,m.i+1)]]);
     note(t);
   };
+  const mark=(fen,mv,ok)=>{
+    draw(fen,{last:[mv.from,mv.to]});
+    const sq=$('board').querySelector(`[data-sq=${mv.to}]`),b=document.createElement('b');
+    sq.classList.add(ok?'yes':'no');b.className='badge onboard';b.style.background=ok?'#3fa34d':'#e23b3b';b.textContent=ok?'✓':'✗';b.setAttribute('aria-label',ok?'Correct move':'Wrong move');sq.append(b);
+  };
+  const verdict=c=>{$('ptext').firstElementChild.className='verdict '+c};
   // watch the whole idea, then see what it was worth
   const demo=async()=>{
     const at=++token,steps=walk(m.fen,first.pv,Math.min(16,goal.moves*2));
@@ -642,7 +648,20 @@ function solve(g,m,goal,first){
         if(at!==token)return;
         const cp=-a.cp;
         const good=mate||uci(mv)===r.pv[0]||(win(r.cp)-win(cp)<5&&r.cp-cp<120&&(goal.type!=='mate'||a.mate<0));
-        if(!good){open();const reply=line(after.fen(),a.pv,3);return note(`${mv.san} does not get you there.${reply.length?' They would answer '+reply.join(' ')+'.':''} Try again.`)}
+        if(!good){
+          // show the move, what punishes it and why, without giving the answer away
+          const why=explain(fen,uci(mv),r,a).filter(x=>!/^(Better was|Best line|After your move)/.test(x)).map(x=>x.replace(/, starting with [^.]*\./,'.'));
+          const reply=line(after.fen(),a.pv,4);
+          if(reply.length>1)why.push('How it goes: '+[mv.san,...reply].join(' ')+'.');
+          if(goal.type==='material')why.push('It lets the chance to win material slip.');
+          why.push(`Your score drops from ${edge(r.cp)} to ${edge(cp)}.`);
+          mark(after.fen(),mv,false);
+          if(a.pv[0])addArrow(a.pv[0],flip);
+          info(title,['✗ Wrong move: '+mv.san,...why,'Goal: '+goal.text],[['↻ Try again',open],...buttons]);
+          verdict('no');note(`Not ${mv.san}. ${why.join(' ')}`);return;
+        }
+        mark(after.fen(),mv,true);info(title,['✓ Correct: '+mv.san,'Goal: '+goal.text],[]);verdict('yes');note('Correct!');
+        await new Promise(ok=>setTimeout(ok,900));if(at!==token)return;
         const done=found+1,hist=[...history,`✓ ${done}. ${mv.san}`];
         if(!found){m.solved=true;save();listMistakes()}
         const end=(f,l,v,h)=>over(f,l,h,v,'Free practice: you got it');
@@ -652,7 +671,6 @@ function solve(g,m,goal,first){
         const got=goal.type==='material'?net>=goal.points&&!next[0]?.loud:goal.type==='mate'?false:done>=goal.moves&&!next[0]?.loud;
         if(got)return end(after.fen(),[mv.from,mv.to],cp,hist);
         note('Correct! Watch my reply…');
-        await new Promise(ok=>setTimeout(ok,600));if(at!==token)return;
         const om=next[0].m,f2=next[0].fen,l2=[om.from,om.to],h2=[...hist,`They played ${om.san}`];
         if(new Chess(f2).isGameOver())return end(f2,l2,cp,h2);
         const now=balance(f2,side)-startBal;
