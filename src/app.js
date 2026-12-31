@@ -258,13 +258,18 @@ function command(q){
   return null;
 }
 let asking=0;
+function moveWhy(g,k){
+  const m=g.moves[k],u=g.best?.[k],c=new Chess(m.fen),b=u&&u!==m.u?play(c,u):null,bad=['Inaccuracy','Mistake','Miss','Blunder'].includes(g.tags?.[k]);
+  return `${m.san} is rated ${g.tags?.[k]}. ${g.notes[k]}${b?(bad?'':` The engine slightly preferred ${b.san}.`):' It was also the engine\'s top choice.'}${bad?' Press "Show best line" to watch what was better.':''}`;
+}
 async function askProfessor(e){
   e.preventDefault();const q=$('q').value.trim();if(!q)return;
   const done=smallTalk(q)||command(q);if(done){asking++;touched=true;$('say').textContent=done;$('q').value='';return}
   const fen=boardFen,id=++asking;
   touched=true;$('say').textContent='Let me think…';
-  // questions about the move just played use the saved note for it
-  const note=cur&&cur.i&&cur.g.notes&&fen===(cur.g.moves[cur.i]?.fen??cur.g.end)&&/last move|that move|was (that|it|this)|^why( was that| is that)?\??$/i.test(q)?cur.g.notes[cur.i-1]:null;
+  // questions about the move on screen ("why is this move not better?") are answered from its saved review
+  const about=/\b(this|that|the|my|last) move\b|^why\b.*\b(bad|better|worse|good|great|best|blunder|mistake|miss|inaccuracy|this|that|it)\b|^why[\s?]*$|what('?s| is| was) wrong|was (that|it|this)\b/i.test(q)&&!/\b[KQRBN][a-h]?x?[a-h][1-8]\b|what (is|'s) the best/i.test(q);
+  const note=about&&cur&&cur.i&&cur.g.notes&&fen===(cur.g.moves[cur.i]?.fen??cur.g.end)?moveWhy(cur.g,cur.i-1):null;
   let a;try{a=note||gameAnswer(q)||await answer(q,fen)}catch(err){a=err.message}
   if(id===asking&&fen===boardFen){$('say').textContent=a;$('q').value=''}
 }
