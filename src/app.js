@@ -1,5 +1,6 @@
 import {Chess} from 'chess.js';
 import {initTheory} from './theory.js';
+import {balance,walk,findGoal,trade,strengths} from './payoff.js';
 const $=id=>document.getElementById(id);
 const store={get(k,d){try{return JSON.parse(localStorage.getItem(k))??d}catch{return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch{}}};
 let games=store.get('games',{}), user=store.get('user','AbberantKage05'), busy=false, stop=false;
@@ -564,54 +565,104 @@ function practice(i){show('play');cur=null;lineNav=null;moveList();token++;touch
     if(good){m.solved=true;save();listMistakes();info(u===m.best?`✓ ${san} is the best move!`:`✓ ${san} works too!`,m.why.filter(x=>x.startsWith('Best line')||x.startsWith('Better was')),[['Try again',()=>practice(i)],next])}
     else{paint(m.fen);addArrow(m.best,flip);const r=a.pv.length?line(c.fen(),a.pv,4).join(' '):'';info(`✗ ${san} isn't strong enough`,[r?'Your opponent can answer: '+r:'This throws away the advantage.'],buttons())}}
   paint(m.fen);info(title,base,buttons())}
-// free practice: a random spot where you could have done better, then keep finding the best moves as the computer answers
+// free practice: a random spot where you missed something worth having, played out until you get it
 let lastFree=null;
-function freePractice(){
+const MAXMOVES=8;
+async function freePractice(){
   const all=sorted().flatMap(g=>g.mistakes.map(m=>({g,m})));
   if(!all.length)return void($('say').textContent='Press "Analyze my games" first, so I have positions to give you.');
-  const fresh=all.filter(x=>!x.m.solved&&x.m!==lastFree),pool=fresh.length?fresh:all;
-  const {g,m}=pool[Math.floor(Math.random()*pool.length)];lastFree=m;
   show('play');cur=null;lineNav=null;touched=true;moveList();
-  const side=m.fen.split(' ')[1],flip=side==='b',NEED=3;
-  const prev=m.i>0?g.moves[m.i-1]:null;
-  const step=(fen,found,last,history)=>{
-    const mine=++token,c=new Chess(fen);let sel=null;
-    const title=`Free practice: move ${found+1} of ${NEED}`;
-    const head=`${date(g.time)} vs ${g.opp}. ${found?'Keep going. Find the next best move.':`You are ${side==='w'?'White':'Black'}. In the game you played ${m.san}. Find something better.`}`;
-    const paint=(extra={})=>{drawBoard(fen,flip,{last,onTap:tap,...extra});$('evalbar').classList.add('off')};
-    const note=t=>{$('say').textContent=t};
-    const best=()=>evalFen(fen,DEPTH+2);
-    const buttons=[['Hint',async()=>{const r=await best();if(mine===token)note('Look at the piece on '+r.pv[0].slice(0,2)+'.')}],
-      ['Show me',async()=>{const r=await best();if(mine!==token)return;addArrow(r.pv[0],flip);note('Best was '+line(fen,r.pv,1)[0]+'. Play it to continue.')}],
-      ['Next position',freePractice],['See the game',()=>review(g,m.i+1)]];
-    const open=(msg)=>{paint();info(title,[msg,...history],buttons)};
+  const mine=++token;
+  info('Free practice',['Finding you a position with something to win…'],[]);
+  // unsolved first, then in random order
+  const shuffle=a=>a.map(x=>[Math.random(),x]).sort((p,q)=>p[0]-q[0]).map(p=>p[1]);
+  const pool=shuffle(all).filter(x=>x.m!==lastFree||all.length===1).sort((x,y)=>(x.m.solved-y.m.solved)||((y.m.bestWin>=58)-(x.m.bestWin>=58)));
+  let pick,goal,r;
+  try{
+    for(const x of pool.slice(0,10)){
+      const e=await evalFen(x.m.fen,DEPTH+2);if(mine!==token)return;
+      const g=findGoal(x.m.fen,e);
+      if(g){pick=x;goal=g;r=e;break}
+    }
+    if(!pick){pick=pool[0];r=await evalFen(pick.m.fen,DEPTH+2);if(mine!==token)return;goal={type:'defend',moves:2,text:'Stay out of trouble. There is nothing to win here, only a better move than yours.'}}
+  }catch(e){return info('Free practice',[e.message],[['Try another',freePractice]])}
+  lastFree=pick.m;solve(pick.g,pick.m,goal,r);
+}
+function solve(g,m,goal,first){
+  const side=m.fen.split(' ')[1],flip=side==='b',startBal=balance(m.fen,side);
+  const prev=m.i>0?g.moves[m.i-1]:null,who=side==='w'?'White':'Black';
+  const note=t=>{$('say').textContent=t};
+  const draw=(fen,extra)=>{drawBoard(fen,flip,extra);$('evalbar').classList.add('off')};
+  const edge=cp=>cp>=9000?'a forced checkmate':`${cp>=0?'+':'−'}${Math.abs(cp/100).toFixed(1)} for you`;
+  // what you have to show for it, in words
+  const reward=(fen,cp)=>{
+    const c=new Chess(fen);if(c.isCheckmate())return 'Checkmate! That is the best reward there is.';
+    const net=balance(fen,side)-startBal,why=strengths(fen,side);
+    return `${trade(m.fen,fen,side)}${net>0?` That is ${net} point${net>1?'s':''} of material gained.`:''}${why.length?' Also, '+why.join(', and ')+'.':''} The engine now says ${edge(cp)}${cp>=300?', which is winning':cp>=150?', clearly better':cp>=50?', a bit better':cp>-50?', about even':', still worse, but better than what happened in the game'}.`;
+  };
+  const over=(fen,last,history,cp,head)=>{
+    const t=reward(fen,cp);draw(fen,{last});
+    info(head,['Goal: '+goal.text,...history,t],[['Next position',freePractice],['↻ Do it again',()=>solve(g,m,goal,first)],['Keep playing vs computer',()=>theory.spar(fen,side,last)],['See the game',()=>review(g,m.i+1)]]);
+    note(t);
+  };
+  // watch the whole idea, then see what it was worth
+  const demo=async()=>{
+    const at=++token,steps=walk(m.fen,first.pv,Math.min(16,goal.moves*2));
+    const stop=[['Now you try',()=>solve(g,m,goal,first)],['Next position',freePractice]];
+    const said=[];
+    for(let k=0;k<steps.length;k++){
+      const x=steps[k];said.push(x.m.san);draw(x.fen,{last:[x.m.from,x.m.to]});
+      info('Watch the idea',['Goal: '+goal.text,said.join(' ')],stop);note(k%2?'They answer '+x.m.san+'.':'You play '+x.m.san+'.');
+      await new Promise(ok=>setTimeout(ok,1300));if(at!==token)return;
+    }
+    const x=steps[steps.length-1],c=new Chess(x.fen);
+    const t=reward(x.fen,c.isCheckmate()?10000:first.cp);info('Watch the idea',['Goal: '+goal.text,said.join(' '),t],stop);note(t);
+  };
+  const step=(fen,found,last,history,best)=>{
+    ++token;const c=new Chess(fen);let sel=null,tries=0;
+    const title=`Free practice: your move ${found+1}`;
+    const head=found?'Keep going. You have not collected the reward yet.':`${date(g.time)} vs ${g.opp}. You are ${who}. In the game you played ${m.san}.`;
+    const paint=(extra={})=>draw(fen,{last,onTap:tap,...extra});
+    const mineAt=token,look=()=>best||evalFen(fen,DEPTH+2);
+    const buttons=[['Hint',async()=>{const r=await look();if(mineAt===token)note('Look at the piece on '+r.pv[0].slice(0,2)+'.')}],
+      ['Show me this move',async()=>{const r=await look();if(mineAt!==token)return;addArrow(r.pv[0],flip);note('Best is '+line(fen,r.pv,1)[0]+'. Play it to continue.')}],
+      ['Watch the whole idea',demo],['Next position',freePractice],['See the game',()=>review(g,m.i+1)]];
+    const open=()=>{paint();info(title,['Goal: '+goal.text,head,...history],buttons)};
     async function tap(sq){
       const p=c.get(sq);
       if(p&&p.color===c.turn()){sel=sq;return paint({sel,targets:c.moves({square:sq,verbose:true}).map(x=>x.to)})}
       if(!sel)return;const mv=c.moves({square:sel,verbose:true}).find(x=>x.to===sq);if(!mv)return;sel=null;
       const after=new Chess(fen);play(after,uci(mv));
-      drawBoard(after.fen(),flip,{last:[mv.from,mv.to]});$('evalbar').classList.add('off');info(title,['Checking '+mv.san+'…'],[['Next position',freePractice]]);
+      draw(after.fen(),{last:[mv.from,mv.to]});info(title,['Checking '+mv.san+'…'],[['Next position',freePractice]]);
       const at=token;
       try{
-        const r=await best();let good=uci(mv)===r.pv[0]||after.isCheckmate(),a;
-        if(!good){a=await evalFen(after.fen(),DEPTH+2);good=win(r.cp)-(100-win(a.cp))<5}
+        const r=await look();if(at!==token)return;
+        const mate=after.isCheckmate();
+        const a=after.isGameOver()?{cp:mate?-10000:0,pv:[]}:await evalFen(after.fen(),DEPTH+2);
         if(at!==token)return;
-        if(!good){open(head);const reply=line(after.fen(),a.pv,3);return note(`${mv.san} isn't strong enough.${reply.length?' The answer would be '+reply.join(' ')+'.':''} Try again.`)}
-        const done=found+1,hist=[...history,`✓ ${mv.san}`];
+        const cp=-a.cp;
+        const good=mate||uci(mv)===r.pv[0]||(win(r.cp)-win(cp)<5&&r.cp-cp<120&&(goal.type!=='mate'||a.mate<0));
+        if(!good){open();const reply=line(after.fen(),a.pv,3);return note(`${mv.san} does not get you there.${reply.length?' They would answer '+reply.join(' ')+'.':''} Try again.`)}
+        const done=found+1,hist=[...history,`✓ ${done}. ${mv.san}`];
         if(!found){m.solved=true;save();listMistakes()}
-        const finish=(f,l,text)=>{drawBoard(f,flip,{last:l});info('Free practice: solved',[...hist,text],[['Next position',freePractice],['See the game',()=>review(g,m.i+1)]]);note('Nicely done! '+text)};
-        if(done>=NEED||after.isGameOver())return finish(after.fen(),[mv.from,mv.to],after.isCheckmate()?'Checkmate!':'You followed the best line.');
+        const end=(f,l,v,h)=>over(f,l,h,v,'Free practice: you got it');
+        if(after.isGameOver())return end(after.fen(),[mv.from,mv.to],cp,hist);
+        const next=walk(after.fen(),a.pv,2),net=balance(after.fen(),side)-startBal;
+        // collected: the gain is on the board and their best reply is not another capture
+        const got=goal.type==='material'?net>=goal.points&&!next[0]?.loud:goal.type==='mate'?false:done>=goal.moves&&!next[0]?.loud;
+        if(got)return end(after.fen(),[mv.from,mv.to],cp,hist);
         note('Correct! Watch my reply…');
-        const reply=a?.pv.length?a:await evalFen(after.fen(),DEPTH+2);
-        await new Promise(ok=>setTimeout(ok,500));if(at!==token)return;
-        const om=play(after,reply.pv[0]);
-        if(after.isGameOver())return finish(after.fen(),[om.from,om.to],'The game would end there.');
-        step(after.fen(),done,[om.from,om.to],[...hist,`Computer played ${om.san}`]);
-      }catch(e){if(at===token){open(head);note(e.message)}}
+        await new Promise(ok=>setTimeout(ok,600));if(at!==token)return;
+        const om=next[0].m,f2=next[0].fen,l2=[om.from,om.to],h2=[...hist,`They played ${om.san}`];
+        if(new Chess(f2).isGameOver())return end(f2,l2,cp,h2);
+        const now=balance(f2,side)-startBal;
+        if((goal.type==='material'&&now>=goal.points&&!next[1]?.loud)||done>=MAXMOVES)return end(f2,l2,cp,h2);
+        step(f2,done,l2,h2,null);
+      }catch(e){if(at===token){open();note(e.message)}}
     }
-    open(head);note(found?'Your move again.':'Find the best move.');
+    open();note(found?'Your move again.':'Find the move that starts it. Goal: '+goal.text);
   };
-  step(m.fen,0,prev?[prev.u.slice(0,2),prev.u.slice(2,4)]:[],[]);
+  step(m.fen,0,prev?[prev.u.slice(0,2),prev.u.slice(2,4)]:[],[],first);
 }
 $('free').onclick=freePractice;
 // replace the misspelled name saved by earlier versions, and drop that account's games
