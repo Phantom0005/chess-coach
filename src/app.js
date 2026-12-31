@@ -968,3 +968,16 @@ $('user').onchange=()=>{clearTimeout(ratingTimer);showRating();auto()};$('count'
 function welcome(){view=tab;cur=null;moveList();explore(new Chess().fen(),false,'Try any move',['Tap or drag a piece. Your games load in the list by themselves.'],[])}
 $('ask').onsubmit=askProfessor;
 show('games');welcome();showRating();auto();
+
+// progress lives in this browser only, so let it be saved to a file and brought back
+const KEEP=['games','user','kind','count','seen','elo','theory','muted','streak','best','reviews','seenPos','strangers','src','bestArrow'];
+$('bhelp').onclick=()=>{$('help').hidden=!$('help').hidden;if(!$('help').hidden)$('help').scrollIntoView({block:'nearest'})};
+$('bsave').onclick=()=>{const data={};for(const k of KEEP){const v=store.get(k,null);if(v!==null)data[k]=v}
+  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify({app:'chess-coach',data})],{type:'application/json'}));a.download='chess-coach-backup.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)};
+$('bload').onclick=()=>$('bfile').click();
+$('bfile').onchange=async()=>{const f=$('bfile').files[0];$('bfile').value='';if(!f)return;
+  try{const j=JSON.parse(await f.text());if(j.app!=='chess-coach'||!j.data)throw 0;
+    if(!confirm('Replace the progress in this browser with the backup?'))return;
+    for(const k of KEEP)if(k in j.data)store.set(k,j.data[k]);location.reload()}
+  catch{$('status').textContent='That file is not a Chess Coach backup.'}};
+navigator.storage?.persist?.().catch(()=>{});
