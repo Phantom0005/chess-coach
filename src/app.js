@@ -353,7 +353,7 @@ function follow(e){
 function drop(){if(!ghost)return;ghost.el.remove();ghost.piece.style.visibility='';ghost=null}
 document.addEventListener('pointermove',follow);
 document.addEventListener('pointercancel',()=>{down=null;drop()});
-document.addEventListener('pointerup',e=>{drop();const to=document.elementFromPoint(e.clientX,e.clientY)?.closest('.sq')?.dataset.sq,from=down;down=null;if(from&&to&&to!==from&&tapper)tapper(to)});
+document.addEventListener('pointerup',e=>{if(e.button)return;drop();const to=document.elementFromPoint(e.clientX,e.clientY)?.closest('.sq')?.dataset.sq,from=down;down=null;if(from&&to&&to!==from&&tapper)tapper(to)});
 let shownBoard=null,boardFen=new Chess().fen(),boardFlip=false;
 function slide(c,flip){
   const now={};for(const row of c.board())for(const p of row)if(p)now[p.square]=p.color+p.type;
@@ -387,6 +387,21 @@ function addBadge(badge){
   $('board').querySelector(`[data-sq=${sq}]`).append(b);
 }
 let userFlip=false,lastDraw=null,overlays=[],replaying=false;
+// your own calculation arrows: right-drag to draw, draw the same one again to remove it
+const mineArrows=new Set();let mineFen='',rightFrom=null;
+function drawMine(){
+  if(boardFen.split(' ')[0]!==mineFen){mineArrows.clear();mineFen=boardFen.split(' ')[0]}
+  const el=$('board');el.querySelector('.mine')?.remove();if(!mineArrows.size)return;
+  const flip=boardFlip!==userFlip,xy=s=>{const f=s.charCodeAt(0)-97,r=+s[1]-1;return flip?[7-f+.5,r+.5]:[f+.5,7-r+.5]};
+  const shapes=[...mineArrows].map(u=>{const [x1,y1]=xy(u.slice(0,2)),[x2,y2]=xy(u.slice(2)),a=Math.atan2(y2-y1,x2-x1),c=Math.cos(a),n=Math.sin(a),bx=x2-c*.45,by=y2-n*.45;
+    return `<line data-arrow="${u}" x1="${x1}" y1="${y1}" x2="${bx}" y2="${by}" stroke="#ff9a1f" stroke-width=".18" stroke-linecap="round"/><polygon fill="#ff9a1f" points="${x2},${y2} ${bx-n*.28},${by+c*.28} ${bx+n*.28},${by-c*.28}"/>`}).join('');
+  el.insertAdjacentHTML('beforeend',`<svg class="arrow mine" viewBox="0 0 8 8" aria-label="Your arrows">${shapes}</svg>`);
+}
+const squareAt=e=>document.elementFromPoint(e.clientX,e.clientY)?.closest('#board .sq')?.dataset.sq;
+$('board').addEventListener('contextmenu',e=>e.preventDefault());
+$('board').addEventListener('pointerdown',e=>{if(e.button===2){e.preventDefault();rightFrom=squareAt(e)}else if(e.button===0)rightFrom=null},true);
+document.addEventListener('pointerup',e=>{if(e.button!==2)return;const from=rightFrom,to=squareAt(e);rightFrom=null;if(!from||!to||from===to)return;
+  const u=from+to;mineArrows.has(u)?mineArrows.delete(u):mineArrows.add(u);drawMine()});
 function flipBoard(){
   if(!lastDraw)return;userFlip=!userFlip;replaying=true;shownBoard=null;
   drawBoard(...lastDraw);overlays.forEach(f=>f());replaying=false;
@@ -421,10 +436,11 @@ function drawBoard(fen,flip,opts={}){
     if(p)d.innerHTML=pieceSVG(p);
     if(r===7)d.insertAdjacentHTML('beforeend',`<i class="f">${file}</i>`);
     if(f===0)d.insertAdjacentHTML('beforeend',`<i class="r">${rank}</i>`);
-    if(onTap){d.onpointerdown=e=>{e.preventDefault();d.releasePointerCapture?.(e.pointerId);down=sq;onTap(sq);lift(sq,e)};d.onclick=e=>{if(!e.detail)onTap(sq)}}
+    if(onTap){d.onpointerdown=e=>{if(e.button)return;e.preventDefault();d.releasePointerCapture?.(e.pointerId);down=sq;onTap(sq);lift(sq,e)};d.onclick=e=>{if(!e.detail)onTap(sq)}}
     el.appendChild(d);
   }
   slide(c,flip);
+  drawMine();
   evalBar(fen,flip);
 }
 let barFen;
@@ -574,7 +590,7 @@ function review(g,i){show('play');cur={g,i};lineNav=null;
      ...(mis?[['Retry this',()=>{queue=g.mistakes.map(m=>({g,m}));practice(g.mistakes.indexOf(mis))}]]:[])],prev?[prev.u.slice(0,2),prev.u.slice(2,4)]:[],[],prev&&g.best&&g.best[i-1]!==prev.u?g.best[i-1]:null,prev&&g.tags?[prev.u.slice(2,4),g.tags[i-1]]:null);
   moveList(g,i); // after the board is drawn, so the professor's note is not overwritten
   // the played move was fine, so the best-move arrow is only a faint suggestion
-  if(prev&&g.tags&&!['Inaccuracy','Mistake','Miss','Blunder'].includes(g.tags[i-1]))$('board').querySelector('.arrow')?.classList.add('faint');
+  if(prev&&g.tags&&!['Inaccuracy','Mistake','Miss','Blunder'].includes(g.tags[i-1]))$('board').querySelector('.arrow:not(.mine)')?.classList.add('faint');
 }
 function practice(i){show('play');cur=null;lineNav=null;moveList();token++;touched=true;const {g,m}=queue[i];{const log=store.get('seenPos',{});log[m.fen]=Date.now();store.set('seenPos',log)}const flip=g.color==='b';let sel=null,done=false;
   const next=['Next puzzle ▶',()=>practice((i+1)%queue.length)];
