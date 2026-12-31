@@ -2,7 +2,7 @@
 // it is never written into the site, the repository or the backup file.
 import {Chess} from 'chess.js';
 const URL_='https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-latest:generateContent';
-const RULES=`You are a friendly chess coach talking to a player rated about 1300-1700. Answer their question in plain English, in 1 or 2 short sentences (35 words at most), without markdown. Give only the main reason. Go longer, up to 100 words, only if they ask for more detail. Do not mention the engine or compare other moves unless asked.
+const RULES=`You are a friendly chess coach talking to a player rated about 1300-1700. Answer their question in plain English without markdown. Length depends on the position. In the opening (about the first 10 moves) answer in 1 or 2 short sentences, 35 words at most, giving only the main reason, and do not mention the engine or compare other moves unless asked. In the middlegame or endgame, or whenever the point only shows a couple of moves ahead (a tactic, trap or plan), use up to 100 words and walk through the key moves of the line. If they ask for more detail, you may go longer in any phase.
 Use the Stockfish lines and scores given to you as the truth. Do not invent tactics, threats or moves that are not on the board or in those lines.
 Explain the purpose: threats, hanging pieces, king safety, piece activity, pawn structure. If a move is quiet, say what it improves or prevents. If the facts given are not enough, say so.`;
 // the address of your Cloudflare Worker (see worker/worker.js). When set, visitors to the website need no key.
