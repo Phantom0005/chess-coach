@@ -359,12 +359,13 @@ function follow(e){
 function drop(){if(!ghost)return;ghost.el.remove();ghost.piece.style.visibility='';ghost=null}
 document.addEventListener('pointermove',follow);
 document.addEventListener('pointercancel',()=>{down=null;drop()});
-document.addEventListener('pointerup',e=>{if(e.button)return;drop();const to=document.elementFromPoint(e.clientX,e.clientY)?.closest('.sq')?.dataset.sq,from=down;down=null;if(from&&to&&to!==from&&tapper)tapper(to)});
-let shownBoard=null,boardFen=new Chess().fen(),boardFlip=false;
+document.addEventListener('pointerup',e=>{if(e.button)return;drop();const to=document.elementFromPoint(e.clientX,e.clientY)?.closest('.sq')?.dataset.sq,from=down;down=null;if(from&&to&&to!==from&&tapper){dropped=true;try{tapper(to)}finally{dropped=false}}});
+let dropped=false,shownBoard=null,boardFen=new Chess().fen(),boardFlip=false;
 function slide(c,flip){
   const now={};for(const row of c.board())for(const p of row)if(p)now[p.square]=p.color+p.type;
   const old=shownBoard;shownBoard={now,flip};
-  if(!old||old.flip!==flip||matchMedia('(prefers-reduced-motion: reduce)').matches)return;
+  // a dragged piece is already where you dropped it, so don't slide it there again
+  if(dropped||!old||old.flip!==flip||matchMedia('(prefers-reduced-motion: reduce)').matches)return;
   const gone=Object.keys(old.now).filter(s=>old.now[s]!==now[s]),came=Object.keys(now).filter(s=>old.now[s]!==now[s]);
   if(came.length>6)return; // a jump to a very different position: don't animate
   const xy=s=>{const f=s.charCodeAt(0)-97,r=+s[1]-1;return flip?[7-f,r]:[f,7-r]};
