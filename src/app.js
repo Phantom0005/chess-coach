@@ -1,4 +1,5 @@
 import {Chess} from 'chess.js';
+import {initTheory} from './theory.js';
 const $=id=>document.getElementById(id);
 const store={get(k,d){try{return JSON.parse(localStorage.getItem(k))??d}catch{return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch{}}};
 let games=store.get('games',{}), user=store.get('user','AbberantKage05'), busy=false, stop=false;
@@ -399,7 +400,7 @@ function drawBoard(fen,flip,{sel,targets=[],last=[],onTap}={}){
 let barFen;
 const barCache=new Map();
 function evalBar(fen,flip){
-  const el=$('evalbar');barFen=fen;el.classList.toggle('flip',flip);
+  const el=$('evalbar');barFen=fen;el.classList.remove('off');el.classList.toggle('flip',flip);
   const show=r=>{
     const s=new Chess(fen).turn()==='w'?1:-1,cp=r.cp*s,mate=r.mate!==undefined;
     const text=mate?(r.mate?'M'+Math.abs(r.mate):(s>0?'0-1':'1-0')):(cp>0?'+':cp<0?'−':'')+(Math.abs(cp)/100).toFixed(1);
@@ -420,7 +421,7 @@ let view='games',cur=null,queue=[];
 let tab='games',picked='';
 function show(v){
   if(v==='play'){view='play';return}
-  view=tab=v;$('games').hidden=v!=='games';$('mistakes').hidden=v!=='mistakes';
+  view=tab=v;$('theory').hidden=v!=='theory';if(v==='theory'){$('games').hidden=$('mistakes').hidden=true;document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.v===v));theory.menu();return}$('games').hidden=v!=='games';$('mistakes').hidden=v!=='mistakes';
   document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.v===v));refresh()}
 function refresh(){listGames();listMistakes()}
 function row(title,sub,fn,tag){const b=document.createElement('button');b.className='row '+(tag||'')+(title+sub===picked?' picked':'');const a=document.createElement('b'),s=document.createElement('small');a.textContent=title;s.textContent=sub;b.append(a,s);b.onclick=()=>{touched=true;picked=title+sub;fn();refresh();if(innerWidth<760)$('play').scrollIntoView()};return b}
@@ -491,7 +492,7 @@ let scrub=null;
 document.addEventListener('pointermove',e=>{if(scrub)scrub(e)});
 for(const t of ['pointerup','pointercancel'])document.addEventListener(t,()=>{scrub=null});
 function moveList(g,i){
-  const el=$('moves');el.innerHTML='';timeline(g,i);if(!g)return;
+  const el=$('moves');el.innerHTML='';timeline(g,i);theory.forGame(g);if(!g)return;
   $('say').textContent=!g.notes?'Press "Analyze my games" and I will walk you through this one.':i?g.notes[i-1]:'Hi, I\'m the Professor! Press the right arrow key and I\'ll explain each move as we go.';
   if(!g.tags){el.textContent='Press "Analyze my games" to rate this game\'s moves.';return}
   const sum=document.createElement('div');sum.className='sum';
@@ -587,6 +588,19 @@ $('go').onclick=async()=>{
   busy=false;$('go').textContent='Analyze my games';refresh();if(!touched&&sorted()[0])review(sorted()[0],0);
   if(again){again=false;$('go').onclick()}
 };
+let tokenHook;
+const theory=initTheory({$,store,explore,info,evalFen,line,play,uci,
+  index:()=>cur&&(()=>{const {g,i}=cur;return ()=>review(g,i)})(),
+  token:{bump:()=>++token,now:()=>token},
+  // leaving a game review: clear its move list and graph
+  clearSide:()=>{if(cur){$('side').dataset.flip=cur.g.color==='b'?'1':'0'}cur=null;lineNav=null;$('moves').innerHTML='';$('graph').hidden=true},
+  arrows:fn=>{lineNav={step:fn,token}},
+  arrow:(u,flip)=>addArrow(u,flip),
+  board:(fen,flip,title,lines,buttons,last,tap,arrow)=>{
+    drawBoard(fen,flip,{last,onTap:tap});addArrow(arrow,flip);info(title,lines,buttons);$('evalbar').classList.add('off');
+    return{targets:(sel,targets)=>{drawBoard(fen,flip,{last,onTap:tap,sel,targets});$('evalbar').classList.add('off')}};
+  }
+});
 document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>show(b.dataset.v));
 $('phase').onchange=listMistakes;
 let ratingId=0,ratingTimer;
