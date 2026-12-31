@@ -5,8 +5,11 @@ const URL_='https://generativelanguage.googleapis.com/v1beta/models/gemini-flash
 const RULES=`You are a friendly chess coach talking to a player rated about 1300-1700. Answer their question in plain English, in under 140 words, without markdown.
 Use the Stockfish lines and scores given to you as the truth. Do not invent tactics, threats or moves that are not on the board or in those lines.
 Explain the purpose: threats, hanging pieces, king safety, piece activity, pawn structure. If a move is quiet, say what it improves or prevents. If the facts given are not enough, say so.`;
+// the address of your Cloudflare Worker (see worker/worker.js). When set, visitors to the website need no key.
+const PROXY='';
 export default function initAI({$,store,evalFen,line,current}){
   const key=()=>store.get('aikey','');
+  const shared=()=>location.hostname.endsWith('github.io')?PROXY:'';
   const score=(r,fen)=>{const s=fen.split(' ')[1]==='w'?1:-1;return r.mate!==undefined&&r.mate!==0?'forced mate':((r.cp*s)/100).toFixed(1)};
   async function facts(fen){
     const c=new Chess(fen),r=await evalFen(fen,14),out=[`Position (FEN): ${fen}`,`To move: ${c.turn()==='w'?'White':'Black'}`,
@@ -17,7 +20,7 @@ export default function initAI({$,store,evalFen,line,current}){
     return out.join('\n');
   }
   async function ask(q,fen){
-    const res=await fetch(URL_,{method:'POST',headers:{'content-type':'application/json','x-goog-api-key':key()},
+    const res=await fetch(key()?URL_:shared(),{method:'POST',headers:{'content-type':'application/json',...(key()&&{'x-goog-api-key':key()})},
       body:JSON.stringify({systemInstruction:{parts:[{text:RULES}]},contents:[{role:'user',parts:[{text:`${await facts(fen)}\n\nQuestion: ${q}`}]}]})});
     if([400,401,403].includes(res.status))$('aipanel').hidden=false;
     if(!res.ok)throw new Error(res.status===429?'The free limit is used up for now.':[400,401,403].includes(res.status)?'Google did not accept that key.':'Gemini returned error '+res.status+'.');
@@ -26,9 +29,9 @@ export default function initAI({$,store,evalFen,line,current}){
     return text;
   }
   // the key box only shows until a key is saved; after that the Professor is always the AI coach
-  const label=()=>{$('aipanel').hidden=!!key()};
+  const label=()=>{$('aipanel').hidden=!!(key()||shared())};
   $('aisave').onclick=()=>{const v=$('aikey').value.trim();if(!v)return;store.set('aikey',v);$('aikey').value='';label();$('say').textContent='I am ready. Ask me about any position.'};
   $('aikey').onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();$('aisave').click()}};
   label();
-  return{on:()=>!!key(),ask,forget:()=>{store.set('aikey','');label()}};
+  return{on:()=>!!(key()||shared()),ask,forget:()=>{store.set('aikey','');label()}};
 }
